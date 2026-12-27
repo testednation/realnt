@@ -56,7 +56,7 @@ HalpEnsureBootProcessorFirst(VOID)
 
     RtlZeroMemory(&HalpProcessorIdentity[0], sizeof(HalpProcessorIdentity[0]));
     HalpProcessorIdentity[0].ProcessorId = BootApicId;
-    HalpProcessorIdentity[0].LapicId = (UCHAR)BootApicId;
+    HalpProcessorIdentity[0].LapicId = BootApicId;
     HalpProcessorIdentity[0].BSPCheck = TRUE;
     if (HalpApicInfoTable.ProcessorCount < KE_MAXIMUM_PROCESSORS)
         HalpApicInfoTable.ProcessorCount++;
@@ -70,12 +70,15 @@ HalpInitProcessor(
 {
     if (ProcessorNumber == 0)
     {
-        /* Quiesce firmware's virtual-wire source before changing the LAPIC's
-         * LINT0 routing. Masking it only in HalpInitializePICs is too late:
-         * a pending legacy IRQ can already have asserted CPU INTR. */
-        __outbyte(PIC1_DATA_PORT, 0xFF);
-        __outbyte(PIC2_DATA_PORT, 0xFF);
         HalpParseApicTables(LoaderBlock);
+
+        /* Quiesce firmware's virtual-wire source only if dual 8259 PICs are present. */
+        if (HalpApicInfoTable.ProcessorCount == 0 ||
+            (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+        {
+            __outbyte(PIC1_DATA_PORT, 0xFF);
+            __outbyte(PIC2_DATA_PORT, 0xFF);
+        }
     }
 
     /* Initialize the local APIC for this cpu */

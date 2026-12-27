@@ -280,12 +280,25 @@ BOOLEAN
 NTAPI
 HalQueryRealTimeClock(OUT PTIME_FIELDS Time)
 {
+#ifndef _MINIHAL_
+    if (!HalpIsCmosRtcPresent())
+    {
+        if (HalBootViaEfi)
+            return NT_SUCCESS(HalpEfiQueryTime(Time));
+        return FALSE;
+    }
+#endif
+
     /* Acquire CMOS Lock */
     HalpAcquireCmosSpinLock();
 
     if (!HalpWaitForRtcUpdate())
     {
         HalpReleaseCmosSpinLock();
+#ifndef _MINIHAL_
+        if (HalBootViaEfi)
+            return NT_SUCCESS(HalpEfiQueryTime(Time));
+#endif
         return FALSE;
     }
 
@@ -317,12 +330,25 @@ BOOLEAN
 NTAPI
 HalSetRealTimeClock(IN PTIME_FIELDS Time)
 {
+#ifndef _MINIHAL_
+    if (!HalpIsCmosRtcPresent())
+    {
+        if (HalBootViaEfi)
+            return NT_SUCCESS(HalpEfiSetTime(Time));
+        return FALSE;
+    }
+#endif
+
     /* Acquire CMOS Lock */
     HalpAcquireCmosSpinLock();
 
     if (!HalpWaitForRtcUpdate())
     {
         HalpReleaseCmosSpinLock();
+#ifndef _MINIHAL_
+        if (HalBootViaEfi)
+            return NT_SUCCESS(HalpEfiSetTime(Time));
+#endif
         return FALSE;
     }
 

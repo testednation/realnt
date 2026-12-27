@@ -31,6 +31,8 @@ HalpReboot(VOID)
 #ifndef _MINIHAL_
     /* Modern machines need not have an 8042 keyboard controller. */
     HalpAcpiReset();
+    if (HalBootViaEfi)
+        HalpEfiResetSystem(HALP_EFI_RESET_COLD);
 #endif
 
     /* Map the first physical page */

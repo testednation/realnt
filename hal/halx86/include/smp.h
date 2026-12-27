@@ -11,7 +11,7 @@
 typedef struct _PROCESSOR_IDENTITY
 {
     ULONG ProcessorId;
-    UCHAR LapicId;
+    ULONG LapicId;
     BOOLEAN ProcessorStarted;
     BOOLEAN BSPCheck;
     PKPRCB ProcessorPrcb;
@@ -22,9 +22,10 @@ typedef struct _PROCESSOR_IDENTITY
 typedef struct _HALP_APIC_INFO_TABLE
 {
     ULONG ApicMode;
+    ULONG MadtFlags;
     ULONG ProcessorCount; /* Count of all physical cores, This includes BSP */
     ULONG IOAPICCount;
-    ULONG LocalApicPA;                // The 32-bit physical address at which each processor can access its local interrupt controller
+    ULONG64 LocalApicPA;              // The physical address at which each processor can access its local interrupt controller
     ULONG IoApicVA[HALP_APIC_INFO_TABLE_IOAPIC_NUMBER];
     ULONG IoApicPA[HALP_APIC_INFO_TABLE_IOAPIC_NUMBER];
     ULONG IoApicIrqBase[HALP_APIC_INFO_TABLE_IOAPIC_NUMBER]; // Global system interrupt base
@@ -33,6 +34,7 @@ typedef struct _HALP_APIC_INFO_TABLE
 /* HALP_APIC_INFO_TABLE.ApicMode values */
 // TODO: What are the other modes/values?
 #define HALP_APIC_MODE_LEGACY 0x00000010
+#define HALP_MADT_PCAT_COMPAT 0x00000001
 
 VOID
 HalpParseApicTables(

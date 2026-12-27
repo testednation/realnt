@@ -61,7 +61,7 @@ extern PPROCESSOR_IDENTITY HalpProcessorIdentity;
 FORCEINLINE
 VOID
 ApicRequestGlobalInterruptLevel(
-    _In_ UCHAR DestinationProcessor,
+    _In_ ULONG DestinationProcessor,
     _In_ UCHAR Vector,
     _In_ APIC_MT MessageType,
     _In_ APIC_TGM TriggerMode,
@@ -82,7 +82,7 @@ ApicRequestGlobalInterruptLevel(
     Icr.TriggerMode = TriggerMode;
     Icr.RemoteReadStatus = 0;
     Icr.DestinationShortHand = DestinationShortHand;
-    Icr.Destination = DestinationProcessor;
+    Icr.Destination = (UCHAR)DestinationProcessor;
 
     if (HalpApicHvMsrs && MessageType == APIC_MT_Fixed)
     {
@@ -97,7 +97,7 @@ ApicRequestGlobalInterruptLevel(
     if (HalpX2ApicMode)
     {
         /* One register, written whole, and no delivery status to wait on. */
-        Icr.Long1 = (ULONG)DestinationProcessor;
+        Icr.Long1 = DestinationProcessor;
         __writemsr(MSR_X2APIC_ICR, Icr.LongLong);
     }
     else
@@ -138,7 +138,7 @@ ApicRequestGlobalInterruptLevel(
 FORCEINLINE
 VOID
 ApicRequestGlobalInterrupt(
-    _In_ UCHAR DestinationProcessor,
+    _In_ ULONG DestinationProcessor,
     _In_ UCHAR Vector,
     _In_ APIC_MT MessageType,
     _In_ APIC_TGM TriggerMode,
@@ -160,7 +160,8 @@ ApicStartApplicationProcessor(
     _In_ ULONG NTProcessorNumber,
     _In_ PHYSICAL_ADDRESS StartupLoc)
 {
-    UCHAR LapicId, StartupVector;
+    ULONG LapicId;
+    UCHAR StartupVector;
 
     ASSERT(StartupLoc.HighPart == 0);
     ASSERT((StartupLoc.QuadPart & 0xFFF) == 0);

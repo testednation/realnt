@@ -1521,7 +1521,7 @@ AcpiOsSignal (
     switch (Function)
     {
     case ACPI_SIGNAL_FATAL:
-        /* The AML Fatal opcode asks the OS to stop. */
+        /* Log firmware AML Fatal opcodes and return an error so boot can degrade safely. */
         if (Info)
         {
             DPRINT1 ("AcpiOsSignal: AML Fatal opcode: Type %u Code %u Argument %u ****\n",
@@ -1531,8 +1531,7 @@ AcpiOsSignal (
         {
             DPRINT1 ("AcpiOsSignal: AML Fatal opcode ****\n");
         }
-        ASSERT(FALSE);
-        break;
+        return AE_ERROR;
 
     case ACPI_SIGNAL_BREAKPOINT:
         /*

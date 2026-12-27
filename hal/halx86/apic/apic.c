@@ -468,12 +468,7 @@ ApicExtendedModeUsable(VOID)
     if (!(CpuInfo[2] & (1 << 21)))
         return FALSE;
 
-    for (Index = 0; Index < HalpApicInfoTable.ProcessorCount; Index++)
-    {
-        if (HalpProcessorIdentity[Index].ProcessorId > 0xFF)
-            return FALSE;
-    }
-
+    UNREFERENCED_PARAMETER(Index);
     return TRUE;
 }
 
@@ -929,7 +924,11 @@ HalpRestoreInterruptControllers(VOID)
 
     ASSERT(!(__readeflags() & EFLAGS_INTERRUPT_MASK));
 
-    HalpInitializeLegacyPICs();
+    if (HalpApicInfoTable.ProcessorCount == 0 ||
+        (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+    {
+        HalpInitializeLegacyPICs();
+    }
 
     for (IoApic = 0; IoApic < HalpIoApicCount; IoApic++)
         IOApicWrite(HalpIoApics[IoApic].Base, IOAPIC_ID, HalpIoApics[IoApic].SavedId);
@@ -953,8 +952,12 @@ HalpInitializePICs(IN BOOLEAN EnableInterrupts)
     EFlags = __readeflags();
     _disable();
 
-    /* Initialize and mask the PIC */
-    HalpInitializeLegacyPICs();
+    /* Initialize and mask the legacy 8259 PICs only if MADT reports PCAT_COMPAT */
+    if (HalpApicInfoTable.ProcessorCount == 0 ||
+        (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+    {
+        HalpInitializeLegacyPICs();
+    }
 
     /* Initialize the I/O APIC */
     ApicInitializeIOApic();
