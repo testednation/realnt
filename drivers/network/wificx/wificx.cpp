@@ -1578,11 +1578,22 @@ WxBindClient(
         return STATUS_INVALID_PARAMETER;
 
     if (ClassBindInfo->Version.Major != WIFI_VERSION_MAJOR ||
-        ClassBindInfo->Version.Minor > WIFI_VERSION_MINOR ||
         ClassBindInfo->FunctionTable == NULL ||
         ClassBindInfo->FunctionTableCount > RTL_NUMBER_OF(WxFunctions))
     {
         return STATUS_NOT_SUPPORTED;
+    }
+
+    if (ClassBindInfo->Version.Minor > WIFI_VERSION_MINOR)
+    {
+        /* Client targets a newer WiFiCx 1.x minor version whose required
+         * function table fits within our implemented dispatch table. */
+        DbgPrint("wificx: binding client requesting %lu.%lu with %lu functions on %u.%u\n",
+                 ClassBindInfo->Version.Major,
+                 ClassBindInfo->Version.Minor,
+                 ClassBindInfo->FunctionTableCount,
+                 WIFI_VERSION_MAJOR,
+                 WIFI_VERSION_MINOR);
     }
 
     RtlCopyMemory(ClassBindInfo->FunctionTable, WxFunctions,

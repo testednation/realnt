@@ -134,11 +134,117 @@ NvmeConfigureThermal(_In_ PNVME_DEVICE_EXTENSION Device)
         DPRINT1("stornvme: thermal management thresholds %luK/%luK\n", Tmt1, Tmt2);
 }
 
+/* Cap HMB allocation to 64 MiB (16384 4-KiB pages) so DRAM-less NVMe drives
+ * get full FTL cache performance without exhausting host contiguous RAM. */
+#define NVME_HMB_MAX_PAGES  16384UL
+
+VOID
+NvmeConfigureHmb(_In_ PNVME_DEVICE_EXTENSION Device)
+{
+    NVME_COMMAND Command;
+    ULONG Flags = NVME_HMB_EHM;
+    ULONG Pages;
+
+    if (Device->Hmpre == 0 || Device->HmbDescriptor == NULL || Device->HmbDescriptorPhysical == 0)
+        return;
+
+    if (!Device->HmbAllocated)
+    {
+        PHYSICAL_ADDRESS Lowest = {{ 0, 0 }};
+        PHYSICAL_ADDRESS Highest;
+        PHYSICAL_ADDRESS Boundary = {{ 0, 0 }};
+        ULONG RangeCount = 1;
+        ULONG MinPages = Device->Hmmin != 0 ? Device->Hmmin : 1;
+        ULONG PrefPages = min(Device->Hmpre, NVME_HMB_MAX_PAGES);
+        ULONG Status;
+
+        if (MinPages > NVME_HMB_MAX_PAGES)
+            return;
+        if (PrefPages < MinPages)
+            PrefPages = MinPages;
+
+        Highest.QuadPart = MAXULONGLONG;
+        Status = StorPortAllocateHostMemoryBuffer(Device,
+                                                  (SIZE_T)MinPages * PAGE_SIZE,
+                                                  (SIZE_T)PrefPages * PAGE_SIZE,
+                                                  (ULONGLONG)PrefPages * PAGE_SIZE,
+                                                  PAGE_SIZE,
+                                                  Lowest,
+                                                  Highest,
+                                                  Boundary,
+                                                  &Device->HmbRange,
+                                                  &RangeCount);
+        if (Status != STOR_STATUS_SUCCESS || RangeCount == 0 || Device->HmbRange.RangeLength < PAGE_SIZE)
+        {
+            DPRINT1("stornvme: HMB allocation skipped (status 0x%lx, hmpre=%lu, hmmin=%lu)\n",
+                    Status, Device->Hmpre, Device->Hmmin);
+            return;
+        }
+        Device->HmbAllocated = TRUE;
+    }
+    else
+    {
+        /* Re-attaching the previously allocated buffer after reset/resume: set Memory Return (MR). */
+        Flags |= NVME_HMB_MR;
+    }
+
+    Pages = Device->HmbRange.RangeLength / PAGE_SIZE;
+    RtlZeroMemory(Device->HmbDescriptor, sizeof(*Device->HmbDescriptor));
+    Device->HmbDescriptor->BufferAddress = (ULONGLONG)Device->HmbRange.RangeStart.QuadPart;
+    Device->HmbDescriptor->BufferSizePages = Pages;
+    Device->HmbDescriptor->Reserved = 0;
+
+    RtlZeroMemory(&Command, sizeof(Command));
+    NVME_COMMAND_SET_OPCODE(&Command, NVME_ADMIN_SET_FEATURES, 0);
+    Command.CDW10 = NVME_FEATURE_HOST_MEMORY_BUFFER;
+    Command.CDW11 = Flags;
+    Command.CDW12 = Pages;
+    Command.CDW13 = (ULONG)Device->HmbDescriptorPhysical;
+    Command.CDW14 = (ULONG)(Device->HmbDescriptorPhysical >> 32);
+    Command.CDW15 = 1;
+
+    if (NvmeAdminCommandSync(Device, &Command, NULL))
+    {
+        Device->HmbEnabled = TRUE;
+        DPRINT1("stornvme: HMB enabled (%lu KiB, mr=%u)\n",
+                (Pages * PAGE_SIZE) / 1024, (Flags & NVME_HMB_MR) ? 1 : 0);
+    }
+    else
+    {
+        Device->HmbEnabled = FALSE;
+        if (!(Flags & NVME_HMB_MR))
+        {
+            StorPortFreeHostMemoryBuffer(Device, &Device->HmbRange, 1);
+            Device->HmbAllocated = FALSE;
+        }
+    }
+}
+
+VOID
+NvmeDisableHmb(_In_ PNVME_DEVICE_EXTENSION Device)
+{
+    NVME_COMMAND Command;
+
+    if (!Device->HmbEnabled)
+        return;
+
+    Device->HmbEnabled = FALSE;
+    if (!Device->AdminReady)
+        return;
+
+    RtlZeroMemory(&Command, sizeof(Command));
+    NVME_COMMAND_SET_OPCODE(&Command, NVME_ADMIN_SET_FEATURES, 0);
+    Command.CDW10 = NVME_FEATURE_HOST_MEMORY_BUFFER;
+    Command.CDW11 = 0; /* EHM = 0 */
+    NvmeAdminCommandSync(Device, &Command, NULL);
+}
+
 VOID
 NvmeConfigurePowerAndEvents(_In_ PNVME_DEVICE_EXTENSION Device)
 {
     NVME_COMMAND Command;
 
+    NvmeConfigureHmb(Device);
     NvmeConfigureApst(Device);
     if (Device->Transport && !Device->Transport->AsyncEvents)
         return;

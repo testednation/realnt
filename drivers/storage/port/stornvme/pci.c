@@ -254,7 +254,8 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
                    PAGE_SIZE +                                  /* admin CQ */
                    Device->IoQueueCount * (SqBytes + CqBytes) +
                    PAGE_SIZE +                                  /* identify/scratch */
-                   PAGE_SIZE;                                   /* SMART log */
+                   PAGE_SIZE +                                  /* SMART log */
+                   PAGE_SIZE;                                   /* HMB descriptor list */
     ConfigInfo->ScatterGather = TRUE;
     ConfigInfo->Master = TRUE;
     if (ConfigInfo->Dma64BitAddresses & SCSI_DMA64_SYSTEM_SUPPORTED)
@@ -296,6 +297,9 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     Offset += PAGE_SIZE;
     Device->SmartLog = (PNVME_SMART_LOG)(Uncached + Offset);
     Device->SmartLogPhysical = Device->UncachedPhysical + Offset;
+    Offset += PAGE_SIZE;
+    Device->HmbDescriptor = (PNVME_HMB_DESCRIPTOR)(Uncached + Offset);
+    Device->HmbDescriptorPhysical = Device->UncachedPhysical + Offset;
 
     Device->AdminQueue.QueueId = 0;
     Device->AdminQueue.Vector = 0;

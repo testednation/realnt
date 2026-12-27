@@ -45,14 +45,61 @@ NwifiMacIsZero(
     return TRUE;
 }
 
-/* TODO: map the lower miniport's PHY id to a real DOT11_PHY_TYPE; report
- * ERP (802.11g) for now. */
+/* Infer DOT11_PHY_TYPE from IEEE 802.11 beacon/probe IEs and center frequency
+ * (kHz) per IEEE 802.11-2020, 802.11ax (HE), and 802.11be (EHT). */
 static
 DOT11_PHY_TYPE
-NwifiPhyTypeFromId(
-    _In_ ULONG PhyId)
+NwifiInferPhyType(
+    _In_reads_bytes_opt_(IeLength) const UCHAR *Ie,
+    _In_ ULONG IeLength,
+    _In_ ULONG ChCenterFrequencyKHz)
 {
-    UNREFERENCED_PARAMETER(PhyId);
+    DOT11_PHY_TYPE Best = dot11_phy_type_unknown;
+    ULONG Offset = 0;
+
+    if (Ie != NULL)
+    {
+        while (Offset + 2 <= IeLength)
+        {
+            UCHAR Id = Ie[Offset];
+            UCHAR Len = Ie[Offset + 1];
+
+            if (Offset + 2 + Len > IeLength)
+                break;
+
+            if (Id == 255 && Len >= 1) /* Element ID Extension */
+            {
+                UCHAR ExtId = Ie[Offset + 2];
+                if (ExtId == 108) /* EHT Capabilities (802.11be / Wi-Fi 7) */
+                    return dot11_phy_type_eht;
+                if (ExtId == 35) /* HE Capabilities (802.11ax / Wi-Fi 6/6E) */
+                    Best = dot11_phy_type_he;
+            }
+            else if (Id == 191 && Best != dot11_phy_type_he) /* VHT Capabilities (802.11ac) */
+            {
+                Best = dot11_phy_type_vht;
+            }
+            else if (Id == 45 && Best != dot11_phy_type_he && Best != dot11_phy_type_vht) /* HT Capabilities (802.11n) */
+            {
+                Best = dot11_phy_type_ht;
+            }
+            else if (Id == 42 && Best == dot11_phy_type_unknown) /* ERP Information (802.11g) */
+            {
+                Best = dot11_phy_type_erp;
+            }
+
+            Offset += 2 + Len;
+        }
+    }
+
+    if (Best != dot11_phy_type_unknown)
+        return Best;
+
+    /* 6 GHz band (5955-7115 MHz) mandates 802.11ax (HE) or newer. */
+    if (ChCenterFrequencyKHz >= 5925000)
+        return dot11_phy_type_he;
+    if (ChCenterFrequencyKHz >= 4900000)
+        return dot11_phy_type_ofdm;
     return dot11_phy_type_erp;
 }
 
@@ -1219,7 +1266,21 @@ NwifiMsmIndicateStatus(
                         break;
                     }
                     RtlCopyMemory(Msm->CurrentBssid, P->MacAddr, IEEE80211_ADDR_LEN);
-                    Msm->CurrentPhyType = NwifiPhyTypeFromId(0);
+                    Msm->CurrentPhyType = dot11_phy_type_erp;
+                    {
+                        ULONG BssIdx;
+                        for (BssIdx = 0; BssIdx < Msm->BssCount; BssIdx++)
+                        {
+                            if (Msm->BssCache[BssIdx].Valid &&
+                                RtlEqualMemory(Msm->BssCache[BssIdx].Bssid, P->MacAddr, IEEE80211_ADDR_LEN))
+                            {
+                                Msm->CurrentPhyType = NwifiInferPhyType(Msm->BssCache[BssIdx].Ie,
+                                                                        Msm->BssCache[BssIdx].IeLength,
+                                                                        Msm->BssCache[BssIdx].ChCenterFrequency);
+                                break;
+                            }
+                        }
+                    }
                     Secure = Msm->Connect.Secure;
                     if (Msm->Roaming)
                         Msm->Reassociating = TRUE;
@@ -1601,7 +1662,7 @@ NwifiMsmGetBssList(
         RtlCopyMemory(Dst->Bssid, Src->Bssid, IEEE80211_ADDR_LEN);
         Dst->Ssid = Src->Ssid;
         Dst->BssType = Src->BssType;
-        Dst->PhyType = NwifiPhyTypeFromId(Src->PhyId);
+        Dst->PhyType = NwifiInferPhyType(Src->Ie, Src->IeLength, Src->ChCenterFrequency);
         Dst->Rssi = Src->Rssi;
         Dst->ChCenterFrequency = Src->ChCenterFrequency;
         Dst->BeaconPeriod = Src->BeaconPeriod;

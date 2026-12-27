@@ -505,11 +505,63 @@ HalpPhase0SetPciDataByOffset(
 /* HAL PCI CALLBACKS *********************************************************/
 
 #ifndef _MINIHAL_
-static ULONGLONG HalpPciExtendedConfigBase;
-static ULONG HalpPciExtendedConfigStartBus;
-static ULONG HalpPciExtendedConfigEndBus;
-static PUCHAR HalpPciExtendedConfigBus[PCI_MAX_BRIDGE_NUMBER + 1];
+#define HALP_PCI_MAX_ECAM_WINDOWS 16
+
+typedef struct _HALP_PCI_ECAM_WINDOW
+{
+    USHORT Segment;
+    ULONGLONG BaseAddress;
+    ULONG StartBus;
+    ULONG EndBus;
+    PUCHAR MappedBus[PCI_MAX_BRIDGE_NUMBER + 1];
+} HALP_PCI_ECAM_WINDOW, *PHALP_PCI_ECAM_WINDOW;
+
+static HALP_PCI_ECAM_WINDOW HalpPciExtendedConfigWindows[HALP_PCI_MAX_ECAM_WINDOWS];
+static ULONG HalpPciExtendedConfigWindowCount;
 #endif
+
+VOID
+NTAPI
+HalpPciAddExtendedConfigWindow(
+    _In_ USHORT Segment,
+    _In_ ULONGLONG BaseAddress,
+    _In_ ULONG StartBus,
+    _In_ ULONG EndBus)
+{
+#ifndef _MINIHAL_
+    ULONG Index;
+    ULONG ClampedEnd;
+
+    if (BaseAddress == 0 || StartBus > EndBus || StartBus > PCI_MAX_BRIDGE_NUMBER)
+        return;
+
+    ClampedEnd = min(EndBus, PCI_MAX_BRIDGE_NUMBER);
+    for (Index = 0; Index < HalpPciExtendedConfigWindowCount; Index++)
+    {
+        if (HalpPciExtendedConfigWindows[Index].Segment == Segment &&
+            HalpPciExtendedConfigWindows[Index].StartBus == StartBus &&
+            HalpPciExtendedConfigWindows[Index].EndBus == ClampedEnd)
+        {
+            HalpPciExtendedConfigWindows[Index].BaseAddress = BaseAddress;
+            return;
+        }
+    }
+
+    if (HalpPciExtendedConfigWindowCount >= HALP_PCI_MAX_ECAM_WINDOWS)
+        return;
+
+    Index = HalpPciExtendedConfigWindowCount++;
+    HalpPciExtendedConfigWindows[Index].Segment = Segment;
+    HalpPciExtendedConfigWindows[Index].BaseAddress = BaseAddress;
+    HalpPciExtendedConfigWindows[Index].StartBus = StartBus;
+    HalpPciExtendedConfigWindows[Index].EndBus = ClampedEnd;
+#else
+    UNREFERENCED_PARAMETER(Segment);
+    UNREFERENCED_PARAMETER(BaseAddress);
+    UNREFERENCED_PARAMETER(StartBus);
+    UNREFERENCED_PARAMETER(EndBus);
+#endif
+}
 
 VOID
 NTAPI
@@ -518,15 +570,34 @@ HalpPciSetExtendedConfigWindow(
     _In_ ULONG StartBus,
     _In_ ULONG EndBus)
 {
+    HalpPciAddExtendedConfigWindow(0, BaseAddress, StartBus, EndBus);
+}
+
+static
+PHALP_PCI_ECAM_WINDOW
+HalpPciFindExtendedConfigWindow(
+    _In_ USHORT Segment,
+    _In_ ULONG BusNumber)
+{
 #ifndef _MINIHAL_
-    HalpPciExtendedConfigBase = BaseAddress;
-    HalpPciExtendedConfigStartBus = StartBus;
-    HalpPciExtendedConfigEndBus = min(EndBus, PCI_MAX_BRIDGE_NUMBER);
+    ULONG Index;
+
+    for (Index = 0; Index < HalpPciExtendedConfigWindowCount; Index++)
+    {
+        PHALP_PCI_ECAM_WINDOW Window = &HalpPciExtendedConfigWindows[Index];
+        if (Window->Segment == Segment &&
+            Window->BaseAddress != 0 &&
+            BusNumber >= Window->StartBus &&
+            BusNumber <= Window->EndBus)
+        {
+            return Window;
+        }
+    }
 #else
-    UNREFERENCED_PARAMETER(BaseAddress);
-    UNREFERENCED_PARAMETER(StartBus);
-    UNREFERENCED_PARAMETER(EndBus);
+    UNREFERENCED_PARAMETER(Segment);
+    UNREFERENCED_PARAMETER(BusNumber);
 #endif
+    return NULL;
 }
 
 static
@@ -537,30 +608,30 @@ HalpPciExtendedConfigFunction(
 {
 #ifndef _MINIHAL_
     PHYSICAL_ADDRESS Address;
+    PHALP_PCI_ECAM_WINDOW Window;
     PUCHAR BusBase;
     PUCHAR Previous;
+    USHORT Segment = (USHORT)(BusNumber >> 16);
+    ULONG LocalBus = BusNumber & 0xFF;
     SIZE_T BusSize = (SIZE_T)PCI_EXTENDED_CONFIG_LENGTH * PCI_MAX_DEVICES * PCI_MAX_FUNCTION;
 
-    if (HalpPciExtendedConfigBase == 0 ||
-        BusNumber < HalpPciExtendedConfigStartBus ||
-        BusNumber > HalpPciExtendedConfigEndBus)
-    {
+    Window = HalpPciFindExtendedConfigWindow(Segment, LocalBus);
+    if (Window == NULL)
         return NULL;
-    }
 
-    BusBase = InterlockedCompareExchangePointer((PVOID *)&HalpPciExtendedConfigBus[BusNumber], NULL, NULL);
+    BusBase = InterlockedCompareExchangePointer((PVOID *)&Window->MappedBus[LocalBus], NULL, NULL);
     if (BusBase == NULL)
     {
         if (KeGetCurrentIrql() > DISPATCH_LEVEL)
             return NULL;
 
-        Address.QuadPart = HalpPciExtendedConfigBase +
-                           (ULONGLONG)(BusNumber - HalpPciExtendedConfigStartBus) * BusSize;
+        Address.QuadPart = Window->BaseAddress +
+                           (ULONGLONG)(LocalBus - Window->StartBus) * BusSize;
         BusBase = MmMapIoSpace(Address, BusSize, MmNonCached);
         if (BusBase == NULL)
             return NULL;
 
-        Previous = InterlockedCompareExchangePointer((PVOID *)&HalpPciExtendedConfigBus[BusNumber], BusBase, NULL);
+        Previous = InterlockedCompareExchangePointer((PVOID *)&Window->MappedBus[LocalBus], BusBase, NULL);
         if (Previous != NULL)
         {
             MmUnmapIoSpace(BusBase, BusSize);

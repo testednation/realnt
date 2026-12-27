@@ -1379,7 +1379,17 @@ AhciCommandDone(
     switch (Operation)
     {
         case AhciOperationData:
-            AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
+            if (Srb->DataTransferLength != 0 && Transferred < Srb->DataTransferLength)
+            {
+                DPRINT1("AHCI port %lu: short data transfer (%lu of %lu bytes)\n",
+                        Port->Index, Transferred, Srb->DataTransferLength);
+                Srb->DataTransferLength = Transferred;
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_DATA_OVERRUN);
+            }
+            else
+            {
+                AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
+            }
             break;
 
         case AhciOperationWriteThenFlush:
@@ -1699,8 +1709,23 @@ AhciHwStartIo(
             if (Srb->PathId < AHCI_MAX_PORTS && (Adapter->PortsImplemented & (1u << Srb->PathId)))
             {
                 Port = &Adapter->Ports[Srb->PathId];
-                if (Port->ActiveKind == AhciCommandIdle && Port->DeviceType != AhciDeviceNone)
-                    AhciRecoverPort(Adapter, Port, TRUE);
+                if (Port->DeviceType != AhciDeviceNone)
+                {
+                    if (Port->ActiveKind != AhciCommandIdle)
+                    {
+                        PSCSI_REQUEST_BLOCK ActiveSrb = Port->ActiveSrb;
+                        Port->ActiveKind = AhciCommandIdle;
+                        Port->ActiveSrb = NULL;
+                        AhciStopCommandEngine(Adapter, Port, 500 * 1000);
+                        AhciRecoverPort(Adapter, Port, TRUE);
+                        if (ActiveSrb != NULL)
+                            AhciCompleteSrb(Adapter, ActiveSrb, SRB_STATUS_BUS_RESET);
+                    }
+                    else
+                    {
+                        AhciRecoverPort(Adapter, Port, TRUE);
+                    }
+                }
             }
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
             break;

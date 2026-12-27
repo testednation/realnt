@@ -413,6 +413,8 @@ NvmeIdentifyController(_In_ PNVME_DEVICE_EXTENSION Device)
             Device->WriteCacheEnabled = TRUE;
     }
 
+    Device->Hmpre = Identify->HMPRE;
+    Device->Hmmin = Identify->HMMIN;
     NvmeParsePowerCapabilities(Device, Identify);
 
     DPRINT1("stornvme: controller '%s' serial '%s' firmware '%s', %lu namespaces\n",
@@ -660,6 +662,7 @@ NvmeShutdownController(_In_ PNVME_DEVICE_EXTENSION Device)
     ULONG Waited;
     ULONG Index;
 
+    NvmeDisableHmb(Device);
     Device->ControllerStarted = FALSE;
     Device->AdminReady = FALSE;
     for (Index = 0; Index < Device->IoQueueCount; Index++)

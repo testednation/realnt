@@ -176,6 +176,14 @@ typedef struct _NVME_DEVICE_EXTENSION
     BOOLEAN InHwInitialize;
     BOOLEAN ControllerStarted;
     BOOLEAN AdminReady;
+    /* Host Memory Buffer (HMB) state for DRAM-less NVMe controllers. */
+    ULONG Hmpre;
+    ULONG Hmmin;
+    PNVME_HMB_DESCRIPTOR HmbDescriptor;
+    ULONGLONG HmbDescriptorPhysical;
+    ACCESS_RANGE HmbRange;
+    BOOLEAN HmbAllocated;
+    BOOLEAN HmbEnabled;
     /* Power and thermal capability, from Identify. */
     UCHAR Npss;
     UCHAR Apsta;
@@ -298,6 +306,8 @@ VOID NvmeCompleteFeatureSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUE
 
 /* power.c */
 VOID NvmeParsePowerCapabilities(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_IDENTIFY_CONTROLLER Identify);
+VOID NvmeConfigureHmb(_In_ PNVME_DEVICE_EXTENSION Device);
+VOID NvmeDisableHmb(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeConfigurePowerAndEvents(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeArmAerLocked(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeKickSmartLocked(_In_ PNVME_DEVICE_EXTENSION Device);
