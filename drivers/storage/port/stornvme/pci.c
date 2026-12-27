@@ -96,6 +96,23 @@ static const NVME_PCI_QUIRK NvmePciQuirks[] =
     /* Apple T2 storage controller: its function class is 01/80/02, not NVMe's 01/08/02. */
     { 0x106B, 0x2005, NVME_QUIRK_SINGLE_VECTOR | NVME_QUIRK_128_BYTE_IO_SQES |
                       NVME_QUIRK_SHARED_COMMAND_IDS | NVME_QUIRK_IDENTIFY_CNS_LIMITED },
+    /* Realtek RTS5763DL / RTS5765DL / RTS5766DL (ADATA Legend 710, etc.): deep APST causes link lockups */
+    { 0x10EC, 0x5763, NVME_QUIRK_NO_APST | NVME_QUIRK_NO_DEEPEST_PS },
+    { 0x10EC, 0x5765, NVME_QUIRK_NO_APST | NVME_QUIRK_NO_DEEPEST_PS },
+    { 0x10EC, 0x5766, NVME_QUIRK_NO_APST | NVME_QUIRK_NO_DEEPEST_PS },
+    /* ADATA / XPG controllers with unstable deep APST */
+    { 0x1CC1, 0x5350, NVME_QUIRK_NO_APST },
+    { 0x1CC1, 0x8201, NVME_QUIRK_NO_APST },
+    /* Kingston NV1/NV2/A2000 consumer controllers */
+    { 0x2646, 0x5008, NVME_QUIRK_NO_APST },
+    { 0x2646, 0x500E, NVME_QUIRK_NO_APST },
+    { 0x2646, 0x5013, NVME_QUIRK_NO_APST },
+    /* Phison E12 / E13T / E16 controllers */
+    { 0x1987, 0x5012, NVME_QUIRK_NO_DEEPEST_PS },
+    { 0x1987, 0x5013, NVME_QUIRK_NO_APST },
+    { 0x1987, 0x5016, NVME_QUIRK_NO_DEEPEST_PS },
+    /* Samsung PM981 / 970 EVO Plus (deepest PS4 APST stalls on some laptops) */
+    { 0x144D, 0xA808, NVME_QUIRK_NO_DEEPEST_PS },
 };
 
 static

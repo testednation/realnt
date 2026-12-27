@@ -360,6 +360,26 @@ IopVtdSetContext(
 }
 
 static
+BOOLEAN
+IopVtdWaitStatus(
+    _In_ PVTD_REGISTERS Registers,
+    _In_ ULONG Mask,
+    _In_ ULONG Expected)
+{
+    ULONG Spins;
+
+    for (Spins = 0; Spins < 1000000; Spins++)
+    {
+        if ((Registers->GlobalStatus & Mask) == Expected)
+            return TRUE;
+        YieldProcessor();
+    }
+    DPRINT1("VT-d: timed out waiting for GlobalStatus mask 0x%lx == 0x%lx (got 0x%lx)\n",
+            Mask, Expected, Registers->GlobalStatus);
+    return FALSE;
+}
+
+static
 VOID
 IopVtdStartUnits(VOID)
 {
@@ -374,16 +394,14 @@ IopVtdStartUnits(VOID)
         IopVtdFlushWrites(Registers);
         Registers->RootTable = MmGetPhysicalAddress(IopVtdRoot).QuadPart;
         IopVtdCommand(Registers, VTD_COMMAND_SET_ROOT_TABLE, 0);
-        while ((Registers->GlobalStatus & VTD_COMMAND_SET_ROOT_TABLE) == 0)
-            YieldProcessor();
+        IopVtdWaitStatus(Registers, VTD_COMMAND_SET_ROOT_TABLE, VTD_COMMAND_SET_ROOT_TABLE);
     }
     IopVtdInvalidate(TRUE);
     for (Unit = 0; Unit < IopVtdUnitCount; Unit++)
     {
         Registers = IopVtdUnits[Unit].Registers;
         IopVtdCommand(Registers, VTD_COMMAND_TRANSLATION, 0);
-        while ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) == 0)
-            YieldProcessor();
+        IopVtdWaitStatus(Registers, VTD_COMMAND_TRANSLATION, VTD_COMMAND_TRANSLATION);
     }
 }
 
@@ -406,8 +424,7 @@ IopVtdWake(VOID)
         Lost = TRUE;
         /* The firmware may have used it */
         IopVtdCommand(Registers, 0, VTD_COMMAND_TRANSLATION);
-        while ((Registers->GlobalStatus & VTD_COMMAND_TRANSLATION) != 0)
-            YieldProcessor();
+        IopVtdWaitStatus(Registers, VTD_COMMAND_TRANSLATION, 0);
     }
     if (!Lost)
         return;
@@ -429,8 +446,11 @@ IopVtdEnable(VOID)
         Registers = IopVtdUnits[Unit].Registers;
         if (Registers->GlobalStatus & VTD_COMMAND_TRANSLATION)
         {
-            DPRINT1("VT-d: the firmware left translation on, which is not taken over\n");
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
+            DPRINT1("VT-d: taking over pre-boot firmware translation on unit %lu\n", Unit);
+            IopVtdFlushWrites(Registers);
+            IopVtdCommand(Registers, 0, VTD_COMMAND_TRANSLATION);
+            if (!IopVtdWaitStatus(Registers, VTD_COMMAND_TRANSLATION, 0))
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
         if (!VTD_ECAP_PASS_THROUGH(Registers->ExtendedCapability))
             PassThrough = FALSE;

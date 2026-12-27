@@ -25,15 +25,23 @@ i8042Flush(
 	IN PPORT_DEVICE_EXTENSION DeviceExtension)
 {
 	UCHAR Ignore;
+	ULONG Limit;
 
-	/* Flush output buffer */
-	while (NT_SUCCESS(i8042ReadData(DeviceExtension, KBD_OBF /* | MOU_OBF*/, &Ignore))) {
+	if (READ_PORT_UCHAR(DeviceExtension->ControlPort) == 0xFF)
+		return;
+
+	/* Flush output buffer (bounded to avoid infinite hangs on legacy-free hardware) */
+	for (Limit = 0; Limit < 256 && NT_SUCCESS(i8042ReadData(DeviceExtension, KBD_OBF /* | MOU_OBF*/, &Ignore)); Limit++) {
+		if (READ_PORT_UCHAR(DeviceExtension->ControlPort) == 0xFF)
+			return;
 		KeStallExecutionProcessor(50);
 		TRACE_(I8042PRT, "Output data flushed\n");
 	}
 
-	/* Flush input buffer */
-	while (NT_SUCCESS(i8042ReadData(DeviceExtension, KBD_IBF, &Ignore))) {
+	/* Flush input buffer (bounded) */
+	for (Limit = 0; Limit < 256 && NT_SUCCESS(i8042ReadData(DeviceExtension, KBD_IBF, &Ignore)); Limit++) {
+		if (READ_PORT_UCHAR(DeviceExtension->ControlPort) == 0xFF)
+			return;
 		KeStallExecutionProcessor(50);
 		TRACE_(I8042PRT, "Input data flushed\n");
 	}
@@ -259,8 +267,13 @@ i8042Write(
 
 	Counter = DeviceExtension->Settings.PollingIterations;
 
-	while (KBD_IBF & READ_PORT_UCHAR(DeviceExtension->ControlPort))
+	for (;;)
 	{
+		UCHAR Status = READ_PORT_UCHAR(DeviceExtension->ControlPort);
+		if (Status == 0xFF)
+			return FALSE;
+		if (!(KBD_IBF & Status))
+			break;
 		if (Counter == 0)
 			return FALSE;
 		Counter--;

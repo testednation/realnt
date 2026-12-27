@@ -669,7 +669,8 @@ NvmeShutdownController(_In_ PNVME_DEVICE_EXTENSION Device)
                       (NvmeReadRegister(Device, NVME_REG_CC) & ~NVME_CC_SHN_MASK) | NVME_CC_SHN_NORMAL);
     for (Waited = 0; Waited < 5000; Waited++)
     {
-        if ((NvmeReadRegister(Device, NVME_REG_CSTS) & NVME_CSTS_SHST_MASK) == NVME_CSTS_SHST_DONE)
+        ULONG Csts = NvmeReadRegister(Device, NVME_REG_CSTS);
+        if (Csts == MAXULONG || (Csts & NVME_CSTS_SHST_MASK) == NVME_CSTS_SHST_DONE)
             break;
         StorPortStallExecution(1000);
     }

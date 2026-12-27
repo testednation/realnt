@@ -52,6 +52,17 @@ NvmeConfigureApst(_In_ PNVME_DEVICE_EXTENSION Device)
     ULONG State;
 
     Device->ApstEnabled = FALSE;
+    if (Device->Quirks & NVME_QUIRK_NO_APST)
+    {
+        DPRINT1("stornvme: APST disabled by controller quirk (0x%lx)\n", Device->Quirks);
+        return;
+    }
+    if ((Device->Quirks & NVME_QUIRK_NO_DEEPEST_PS) && Device->DeepestNonOpState > 1)
+    {
+        Device->DeepestNonOpState--;
+        DPRINT1("stornvme: avoiding deepest non-operational state due to quirk, capping at PS%u\n",
+                Device->DeepestNonOpState);
+    }
     if ((Device->Apsta & 1) == 0 || Device->DeepestNonOpState == 0)
     {
         DPRINT1("stornvme: no autonomous power state transitions (%u power states, APSTA %u, deepest usable non-operational state %u)\n",

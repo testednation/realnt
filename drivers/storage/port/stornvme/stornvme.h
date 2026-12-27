@@ -64,6 +64,8 @@
 #define NVME_QUIRK_128_BYTE_IO_SQES     0x00000002
 #define NVME_QUIRK_SHARED_COMMAND_IDS   0x00000004
 #define NVME_QUIRK_IDENTIFY_CNS_LIMITED 0x00000008
+#define NVME_QUIRK_NO_APST              0x00000010
+#define NVME_QUIRK_NO_DEEPEST_PS        0x00000020
 
 /* Admin slot owners; the completion drain dispatches on these. */
 #define NVME_SLOT_FREE          0

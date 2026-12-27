@@ -1021,8 +1021,51 @@ NvmeHwStartIo(_In_ PVOID DeviceExtension, _In_ PSCSI_REQUEST_BLOCK Srb)
         case SCSIOP_VERIFY:
         case SCSIOP_VERIFY12:
         case SCSIOP_VERIFY16:
+        {
+            ULONGLONG VerifyLba = 0;
+            ULONG VerifyBlocks = 0;
+            UCHAR BytChk = (Srb->Cdb[1] >> 1) & 0x03;
+
+            if (BytChk != 0)
+            {
+                NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x24);
+                return TRUE;
+            }
+            if (Srb->Cdb[0] == SCSIOP_VERIFY && Srb->CdbLength >= 10)
+            {
+                VerifyLba = ((ULONGLONG)Srb->Cdb[2] << 24) | ((ULONGLONG)Srb->Cdb[3] << 16) |
+                            ((ULONGLONG)Srb->Cdb[4] << 8) | Srb->Cdb[5];
+                VerifyBlocks = ((ULONG)Srb->Cdb[7] << 8) | Srb->Cdb[8];
+            }
+            else if (Srb->Cdb[0] == SCSIOP_VERIFY12 && Srb->CdbLength >= 12)
+            {
+                VerifyLba = ((ULONGLONG)Srb->Cdb[2] << 24) | ((ULONGLONG)Srb->Cdb[3] << 16) |
+                            ((ULONGLONG)Srb->Cdb[4] << 8) | Srb->Cdb[5];
+                VerifyBlocks = ((ULONG)Srb->Cdb[6] << 24) | ((ULONG)Srb->Cdb[7] << 16) |
+                               ((ULONG)Srb->Cdb[8] << 8) | Srb->Cdb[9];
+            }
+            else if (Srb->Cdb[0] == SCSIOP_VERIFY16 && Srb->CdbLength >= 16)
+            {
+                VerifyLba = ((ULONGLONG)Srb->Cdb[2] << 56) | ((ULONGLONG)Srb->Cdb[3] << 48) |
+                            ((ULONGLONG)Srb->Cdb[4] << 40) | ((ULONGLONG)Srb->Cdb[5] << 32) |
+                            ((ULONGLONG)Srb->Cdb[6] << 24) | ((ULONGLONG)Srb->Cdb[7] << 16) |
+                            ((ULONGLONG)Srb->Cdb[8] << 8) | Srb->Cdb[9];
+                VerifyBlocks = ((ULONG)Srb->Cdb[10] << 24) | ((ULONG)Srb->Cdb[11] << 16) |
+                               ((ULONG)Srb->Cdb[12] << 8) | Srb->Cdb[13];
+            }
+            else
+            {
+                NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x24);
+                return TRUE;
+            }
+            if (VerifyLba > Namespace->Blocks || VerifyBlocks > Namespace->Blocks - VerifyLba)
+            {
+                NvmeSetSenseAndComplete(Device, Srb, SCSI_SENSE_ILLEGAL_REQUEST, 0x21);
+                return TRUE;
+            }
             NvmeCompleteSrb(Device, Srb, SRB_STATUS_SUCCESS);
             return TRUE;
+        }
 
         case SCSIOP_SYNCHRONIZE_CACHE:
         case SCSIOP_SYNCHRONIZE_CACHE16:
