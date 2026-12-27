@@ -1067,6 +1067,140 @@ HidI2cPnp(
     return IoCallDriver(DeviceExtension->LowerDevice, Irp);
 }
 
+typedef struct _HIDI2C_POWER_WORK_CONTEXT
+{
+    PHIDI2C_DEVICE_EXTENSION DeviceExtension;
+    PIRP Irp;
+    PIO_WORKITEM WorkItem;
+    DEVICE_POWER_STATE TargetState;
+} HIDI2C_POWER_WORK_CONTEXT, *PHIDI2C_POWER_WORK_CONTEXT;
+
+static
+VOID
+NTAPI
+HidI2cResumeWorkItem(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PHIDI2C_POWER_WORK_CONTEXT Work = Context;
+    PHIDI2C_DEVICE_EXTENSION DeviceExtension;
+    PIRP Irp;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    DeviceExtension = Work->DeviceExtension;
+    Irp = Work->Irp;
+    IoFreeWorkItem(Work->WorkItem);
+    ExFreePoolWithTag(Work, HIDI2C_TAG);
+
+    if (DeviceExtension->BusDeviceObject && DeviceExtension->DescriptorValid)
+    {
+        Status = HidI2cSetPower(DeviceExtension, HIDI2C_POWER_ON);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("HIDI2C: SET_POWER(ON) failed on resume (0x%08lx), attempting reset\n", Status);
+            Status = HidI2cReset(DeviceExtension);
+        }
+        if (NT_SUCCESS(Status))
+        {
+            KIRQL OldIrql;
+
+            KeAcquireSpinLock(&DeviceExtension->QueueLock, &OldIrql);
+            DeviceExtension->Started = TRUE;
+            KeReleaseSpinLock(&DeviceExtension->QueueLock, OldIrql);
+        }
+        else
+        {
+            DPRINT1("HIDI2C: resume hardware recovery failed, status=0x%08lx\n", Status);
+        }
+    }
+
+    PoSetPowerState(DeviceExtension->DeviceObject, DevicePowerState, (POWER_STATE){ .DeviceState = PowerDeviceD0 });
+    Irp->IoStatus.Status = Status;
+    PoStartNextPowerIrp(Irp);
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+static
+NTSTATUS
+NTAPI
+HidI2cResumeCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PVOID Context)
+{
+    PHIDI2C_DEVICE_EXTENSION DeviceExtension = Context;
+    PHIDI2C_POWER_WORK_CONTEXT Work;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    if (!NT_SUCCESS(Irp->IoStatus.Status))
+    {
+        PoStartNextPowerIrp(Irp);
+        return STATUS_CONTINUE_COMPLETION;
+    }
+
+    Work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Work), HIDI2C_TAG);
+    if (!Work)
+    {
+        PoStartNextPowerIrp(Irp);
+        return STATUS_CONTINUE_COMPLETION;
+    }
+    Work->WorkItem = IoAllocateWorkItem(DeviceExtension->DeviceObject);
+    if (!Work->WorkItem)
+    {
+        ExFreePoolWithTag(Work, HIDI2C_TAG);
+        PoStartNextPowerIrp(Irp);
+        return STATUS_CONTINUE_COMPLETION;
+    }
+    Work->DeviceExtension = DeviceExtension;
+    Work->Irp = Irp;
+    Work->TargetState = PowerDeviceD0;
+    IoMarkIrpPending(Irp);
+    IoQueueWorkItem(Work->WorkItem, HidI2cResumeWorkItem, DelayedWorkQueue, Work);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+VOID
+NTAPI
+HidI2cSuspendWorkItem(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    PHIDI2C_POWER_WORK_CONTEXT Work = Context;
+    PHIDI2C_DEVICE_EXTENSION DeviceExtension;
+    PIRP Irp;
+    DEVICE_POWER_STATE TargetState;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    DeviceExtension = Work->DeviceExtension;
+    Irp = Work->Irp;
+    TargetState = Work->TargetState;
+    IoFreeWorkItem(Work->WorkItem);
+    ExFreePoolWithTag(Work, HIDI2C_TAG);
+
+    KeAcquireSpinLock(&DeviceExtension->QueueLock, &OldIrql);
+    DeviceExtension->Started = FALSE;
+    KeReleaseSpinLock(&DeviceExtension->QueueLock, OldIrql);
+
+    if (DeviceExtension->BusDeviceObject && DeviceExtension->DescriptorValid)
+    {
+        NTSTATUS Status = HidI2cSetPower(DeviceExtension, HIDI2C_POWER_SLEEP);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("HIDI2C: SET_POWER(SLEEP) failed (0x%08lx)\n", Status);
+    }
+
+    PoSetPowerState(DeviceExtension->DeviceObject, DevicePowerState, (POWER_STATE){ .DeviceState = TargetState });
+    PoStartNextPowerIrp(Irp);
+    IoSkipCurrentIrpStackLocation(Irp);
+    PoCallDriver(DeviceExtension->LowerDevice, Irp);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -1075,6 +1209,57 @@ HidI2cPower(
     _Inout_ PIRP Irp)
 {
     PHIDI2C_DEVICE_EXTENSION DeviceExtension = HidI2cGetExtension(DeviceObject);
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (IoStack->MinorFunction == IRP_MN_SET_POWER &&
+        IoStack->Parameters.Power.Type == DevicePowerState)
+    {
+        DEVICE_POWER_STATE TargetState = IoStack->Parameters.Power.State.DeviceState;
+
+        if (TargetState == PowerDeviceD0)
+        {
+            IoCopyCurrentIrpStackLocationToNext(Irp);
+            IoSetCompletionRoutine(Irp, HidI2cResumeCompletion, DeviceExtension, TRUE, TRUE, TRUE);
+            return PoCallDriver(DeviceExtension->LowerDevice, Irp);
+        }
+        else if (TargetState > PowerDeviceD0)
+        {
+            if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+            {
+                KIRQL OldIrql;
+
+                KeAcquireSpinLock(&DeviceExtension->QueueLock, &OldIrql);
+                DeviceExtension->Started = FALSE;
+                KeReleaseSpinLock(&DeviceExtension->QueueLock, OldIrql);
+
+                if (DeviceExtension->BusDeviceObject && DeviceExtension->DescriptorValid)
+                {
+                    NTSTATUS Status = HidI2cSetPower(DeviceExtension, HIDI2C_POWER_SLEEP);
+                    if (!NT_SUCCESS(Status))
+                        DPRINT1("HIDI2C: SET_POWER(SLEEP) failed (0x%08lx)\n", Status);
+                }
+                PoSetPowerState(DeviceObject, DevicePowerState, IoStack->Parameters.Power.State);
+            }
+            else
+            {
+                PHIDI2C_POWER_WORK_CONTEXT Work = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Work), HIDI2C_TAG);
+                if (Work)
+                {
+                    Work->WorkItem = IoAllocateWorkItem(DeviceObject);
+                    if (Work->WorkItem)
+                    {
+                        Work->DeviceExtension = DeviceExtension;
+                        Work->Irp = Irp;
+                        Work->TargetState = TargetState;
+                        IoMarkIrpPending(Irp);
+                        IoQueueWorkItem(Work->WorkItem, HidI2cSuspendWorkItem, DelayedWorkQueue, Work);
+                        return STATUS_PENDING;
+                    }
+                    ExFreePoolWithTag(Work, HIDI2C_TAG);
+                }
+            }
+        }
+    }
 
     PoStartNextPowerIrp(Irp);
     IoSkipCurrentIrpStackLocation(Irp);

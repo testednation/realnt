@@ -400,19 +400,32 @@ IntelI2cIsAmdSerialI2c(
     _In_reads_(CharacterCount) PCWSTR Buffer,
     _In_ ULONG CharacterCount)
 {
-    static const WCHAR AmdI2cId[] = L"AMDI0010";
-    ULONG Index;
-    ULONG Digit;
-
-    for (Index = 0; Index + RTL_NUMBER_OF(AmdI2cId) - 1 <= CharacterCount; Index++)
+    static const PCWSTR AmdI2cIds[] =
     {
-        for (Digit = 0; Digit < RTL_NUMBER_OF(AmdI2cId) - 1; Digit++)
+        L"AMD0010",
+        L"AMDI0010",
+        L"AMDI0011",
+        L"AMDI0019",
+    };
+    ULONG IdIndex;
+
+    for (IdIndex = 0; IdIndex < RTL_NUMBER_OF(AmdI2cIds); IdIndex++)
+    {
+        PCWSTR Target = AmdI2cIds[IdIndex];
+        ULONG TargetLength = (ULONG)wcslen(Target);
+        ULONG Index;
+        ULONG Digit;
+
+        for (Index = 0; Index + TargetLength <= CharacterCount; Index++)
         {
-            if (Buffer[Index + Digit] != AmdI2cId[Digit])
-                break;
+            for (Digit = 0; Digit < TargetLength; Digit++)
+            {
+                if (RtlUpcaseUnicodeChar(Buffer[Index + Digit]) != Target[Digit])
+                    break;
+            }
+            if (Digit == TargetLength)
+                return TRUE;
         }
-        if (Digit == RTL_NUMBER_OF(AmdI2cId) - 1)
-            return TRUE;
     }
     return FALSE;
 }

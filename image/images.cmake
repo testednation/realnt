@@ -101,7 +101,19 @@ if(DEFINED EFI_PLATFORM_ID)
         message(STATUS "UEFI network boot drivers: ${_uefi_driver_files}")
     endif()
 
+    set(_efisys_codesign_command)
+    if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY AND BOOTLOADER_UEFI)
+        file(GENERATE
+            OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/efisys.sign.lst
+            CONTENT "EFI/BOOT/boot${EFI_PLATFORM_ID}.efi=$<TARGET_FILE:${_uefi_loader}>\nEFI/LiberNT/Boot/winload.efi=$<TARGET_FILE:winload>\n")
+        set(_efisys_codesign_command
+            COMMAND ${CODESIGN_PYTHON_EXECUTABLE} ${REACTOS_SOURCE_DIR}/sdk/tools/codesign_image.py
+                --osslsigncode ${OSSLSIGNCODE_PROGRAM} --cert ${LIBERNT_CODESIGN_CERT} --key ${LIBERNT_CODESIGN_KEY}
+                --root ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/efisys.sign.lst)
+    endif()
+
     add_custom_target(efisys
+        ${_efisys_codesign_command}
         COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_CURRENT_BINARY_DIR}/efisys.bin
         COMMAND native-fatten ${CMAKE_CURRENT_BINARY_DIR}/efisys.bin -format ${_efisys_sectors} EFIBOOT
             ${_efisys_boot_options}
