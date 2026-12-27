@@ -160,8 +160,9 @@ endif()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bootfiles.sort ${ISO_SORT_FILE_DATA})
 
 # ISO image identifier names
-set(ISO_MANUFACTURER "LiberNT Project") # For both the publisher and the preparer
-set(ISO_VOLNAME      "LiberNT")         # For both the Volume ID and the Volume set ID
+set(ISO_MANUFACTURER "RealNT Project") # For both the publisher and the preparer
+set(ISO_VOLNAME      "RealNT")         # For both the Volume ID and the Volume set ID
+set(REALNT_ISO_FILENAME "RealNT-${KERNEL_VERSION_MAJOR}.${KERNEL_VERSION_MINOR}.${KERNEL_VERSION_PATCH_LEVEL}-${ARCH}.iso")
 
 # ISO image options
 # Preserve Windows DLL names such as avformat-62.dll in the primary ISO directory.
@@ -205,7 +206,7 @@ if(DEFINED EFI_PLATFORM_ID)
         list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
     endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/${REALNT_ISO_FILENAME} ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
 endif()
 
 
@@ -388,7 +389,7 @@ endif()
 add_custom_target(liberntiso ALL
     COMMAND ${_bootcd_list_command}
     ${_bootcd_wim_command}
-    COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/LiberNT.iso
+    COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/${REALNT_ISO_FILENAME}
         ${ISO_COMMON_OPTIONS} ${ISO_BOOT_OPTIONS} ${ISO_BOOT_FILES_OPTIONS} ${ISO_LAYOUT_OPTIONS}
         -path-list ${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
     ${BOOTCD_HYBRID_COMMAND}
@@ -396,7 +397,7 @@ add_custom_target(liberntiso ALL
     VERBATIM)
 string(ASCII 27 _escape)
 add_custom_target(bootcd
-    COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds LiberNT.iso${_escape}[0m"
+    COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds ${REALNT_ISO_FILENAME}${_escape}[0m"
     VERBATIM)
 add_dependencies(bootcd liberntiso)
 if(_bootcd_wim_command)

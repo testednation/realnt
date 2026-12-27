@@ -1379,7 +1379,10 @@ AhciCommandDone(
     switch (Operation)
     {
         case AhciOperationData:
-            if (Srb->DataTransferLength != 0 && Transferred < Srb->DataTransferLength)
+            if (Srb->DataTransferLength != 0 &&
+                (Port->CommandList[0].Flags >> AHCI_HEADER_PRDTL_SHIFT) != 0 &&
+                Transferred != 0 &&
+                Transferred < Srb->DataTransferLength)
             {
                 DPRINT1("AHCI port %lu: short data transfer (%lu of %lu bytes)\n",
                         Port->Index, Transferred, Srb->DataTransferLength);
