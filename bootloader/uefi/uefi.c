@@ -450,7 +450,18 @@ FwGetBootMedium(
     for (Node = Path; DevicePathType(Node) != MEDIA_DEVICE_PATH; Node = NextDevicePathNode(Node))
     {
         if (IsDevicePathEnd(Node))
+        {
+            EFI_BLOCK_IO_PROTOCOL* DirectBlockIo;
+
+            if (!EFI_ERROR(BootServices->HandleProtocol(Handle, &FwBlockIoGuid, (VOID**)&DirectBlockIo)) &&
+                DirectBlockIo->Media &&
+                DirectBlockIo->Media->MediaPresent &&
+                !DirectBlockIo->Media->LogicalPartition)
+            {
+                return FwOpenBlockDevice(Handle, FALSE, Device);
+            }
             return FALSE;
+        }
     }
 
     Size = (PUCHAR)Node - (PUCHAR)Path;
@@ -470,6 +481,19 @@ FwGetBootMedium(
             IsDevicePathEnd(Node) &&
             FwOpenBlockDevice(Handle, FALSE, Device);
     FwFree(Copy);
+    if (!Found)
+    {
+        EFI_HANDLE BootHandle = FwGetBootDeviceHandle();
+        EFI_BLOCK_IO_PROTOCOL* DirectBlockIo;
+
+        if (BootHandle &&
+            !EFI_ERROR(BootServices->HandleProtocol(BootHandle, &FwBlockIoGuid, (VOID**)&DirectBlockIo)) &&
+            DirectBlockIo->Media &&
+            DirectBlockIo->Media->MediaPresent)
+        {
+            Found = FwOpenBlockDevice(BootHandle, FALSE, Device);
+        }
+    }
     return Found;
 }
 
@@ -998,6 +1022,7 @@ FwGetRemovableMediaPath(VOID)
     {
         { IMAGE_FILE_MACHINE_I386, L"\\EFI\\BOOT\\BOOTIA32.EFI" },
         { IMAGE_FILE_MACHINE_AMD64, L"\\EFI\\BOOT\\BOOTX64.EFI" },
+        { IMAGE_FILE_MACHINE_THUMB, L"\\EFI\\BOOT\\BOOTARM.EFI" },
         { IMAGE_FILE_MACHINE_ARMNT, L"\\EFI\\BOOT\\BOOTARM.EFI" },
         { IMAGE_FILE_MACHINE_ARM64, L"\\EFI\\BOOT\\BOOTAA64.EFI" },
         { IMAGE_FILE_MACHINE_RISCV64, L"\\EFI\\BOOT\\BOOTRISCV64.EFI" },

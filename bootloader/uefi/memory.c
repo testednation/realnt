@@ -8,9 +8,9 @@
 #include <blefi.h>
 #include "../winload/winload.h"
 
-#define UEFI_MAP_SLACK_DESCRIPTORS 32
-#define UEFI_MAP_RETRIES           4
-#define UEFI_MAX_RUNTIME_RANGES    64
+#define UEFI_MAP_SLACK_DESCRIPTORS 64
+#define UEFI_MAP_RETRIES           8
+#define UEFI_MAX_RUNTIME_RANGES    512
 
 typedef struct _UEFI_RUNTIME_RANGE
 {
@@ -343,6 +343,8 @@ UefiLeaveBootServices(VOID)
     for (Retry = 0; Retry < UEFI_MAP_RETRIES; Retry++)
     {
         MapRead = UefiReadMemoryMap(MayAllocate, &MapKey, &UefiExitMapSize, &UefiExitDescriptorSize);
+        if (!MapRead && !MayAllocate)
+            MapRead = UefiReadMemoryMap(TRUE, &MapKey, &UefiExitMapSize, &UefiExitDescriptorSize);
         if (!MapRead)
             break;
 
