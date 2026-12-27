@@ -1120,8 +1120,80 @@ static HRESULT WINAPI BackgroundCopyJob_AddFileWithRanges(
     DWORD RangeCount,
     BG_FILE_RANGE Ranges[])
 {
+#ifdef __LIBERNT__
+    BackgroundCopyJobImpl *job = impl_from_IBackgroundCopyJob4(iface);
+    BackgroundCopyFileImpl *file;
+    BG_FILE_RANGE *ranges_copy;
+    DWORD i, j;
+    HRESULT hr;
+
+    TRACE("%p, %s, %s, %lu, %p.\n", iface, debugstr_w(RemoteUrl), debugstr_w(LocalName), RangeCount, Ranges);
+
+    if (!RemoteUrl || !LocalName || !RangeCount || !Ranges)
+        return E_INVALIDARG;
+
+    if (!is_valid_remote_name(RemoteUrl) || !is_valid_local_name(LocalName))
+        return E_INVALIDARG;
+
+    for (i = 0; i < RangeCount; ++i)
+    {
+        UINT64 start_i = Ranges[i].InitialOffset;
+        UINT64 len_i = Ranges[i].Length;
+        UINT64 end_i;
+
+        if (len_i == 0)
+            return BG_E_INVALID_RANGE;
+        if (len_i != BG_LENGTH_TO_EOF && start_i + len_i < start_i)
+            return BG_E_INVALID_RANGE;
+        end_i = (len_i == BG_LENGTH_TO_EOF) ? ~((UINT64)0) : (start_i + len_i - 1);
+
+        for (j = 0; j < i; ++j)
+        {
+            UINT64 start_j = Ranges[j].InitialOffset;
+            UINT64 len_j = Ranges[j].Length;
+            UINT64 end_j = (len_j == BG_LENGTH_TO_EOF) ? ~((UINT64)0) : (start_j + len_j - 1);
+
+            if (start_i <= end_j && start_j <= end_i)
+                return BG_E_OVERLAPPING_RANGES;
+        }
+    }
+
+    EnterCriticalSection(&job->cs);
+
+    if (job->type != BG_JOB_TYPE_DOWNLOAD)
+    {
+        LeaveCriticalSection(&job->cs);
+        return E_NOTIMPL;
+    }
+
+    hr = BackgroundCopyFileConstructor(job, RemoteUrl, LocalName, &file);
+    if (hr != S_OK)
+    {
+        LeaveCriticalSection(&job->cs);
+        return hr;
+    }
+
+    ranges_copy = calloc(RangeCount, sizeof(BG_FILE_RANGE));
+    if (!ranges_copy)
+    {
+        IBackgroundCopyFile2_Release(&file->IBackgroundCopyFile2_iface);
+        LeaveCriticalSection(&job->cs);
+        return E_OUTOFMEMORY;
+    }
+    memcpy(ranges_copy, Ranges, RangeCount * sizeof(BG_FILE_RANGE));
+    file->ranges = ranges_copy;
+    file->range_count = RangeCount;
+
+    list_add_head(&job->files, &file->entryFromJob);
+    job->jobProgress.BytesTotal = BG_SIZE_UNKNOWN;
+    ++job->jobProgress.FilesTotal;
+
+    LeaveCriticalSection(&job->cs);
+    return S_OK;
+#else
     FIXME("%p, %s, %s, %lu, %p: stub\n", iface, debugstr_w(RemoteUrl), debugstr_w(LocalName), RangeCount, Ranges);
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI BackgroundCopyJob_SetFileACLFlags(IBackgroundCopyJob4 *iface, DWORD flags)

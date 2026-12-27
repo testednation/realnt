@@ -96,6 +96,11 @@ typedef struct
     struct list entryFromJob;
     BackgroundCopyJobImpl *owner;
     DWORD read_size;
+#ifdef __LIBERNT__
+    DWORD range_count;
+    BG_FILE_RANGE *ranges;
+    DWORD http_status;
+#endif
 } BackgroundCopyFileImpl;
 
 /* Background copy manager vtbl and related data */
