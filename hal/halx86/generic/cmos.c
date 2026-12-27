@@ -283,8 +283,10 @@ HalQueryRealTimeClock(OUT PTIME_FIELDS Time)
 #ifndef _MINIHAL_
     if (!HalpIsCmosRtcPresent())
     {
+#ifdef HALP_EFI_RESET_COLD
         if (HalBootViaEfi)
             return NT_SUCCESS(HalpEfiQueryTime(Time));
+#endif
         return FALSE;
     }
 #endif
@@ -295,7 +297,7 @@ HalQueryRealTimeClock(OUT PTIME_FIELDS Time)
     if (!HalpWaitForRtcUpdate())
     {
         HalpReleaseCmosSpinLock();
-#ifndef _MINIHAL_
+#if !defined(_MINIHAL_) && defined(HALP_EFI_RESET_COLD)
         if (HalBootViaEfi)
             return NT_SUCCESS(HalpEfiQueryTime(Time));
 #endif
@@ -333,8 +335,10 @@ HalSetRealTimeClock(IN PTIME_FIELDS Time)
 #ifndef _MINIHAL_
     if (!HalpIsCmosRtcPresent())
     {
+#ifdef HALP_EFI_RESET_COLD
         if (HalBootViaEfi)
             return NT_SUCCESS(HalpEfiSetTime(Time));
+#endif
         return FALSE;
     }
 #endif
@@ -345,7 +349,7 @@ HalSetRealTimeClock(IN PTIME_FIELDS Time)
     if (!HalpWaitForRtcUpdate())
     {
         HalpReleaseCmosSpinLock();
-#ifndef _MINIHAL_
+#if !defined(_MINIHAL_) && defined(HALP_EFI_RESET_COLD)
         if (HalBootViaEfi)
             return NT_SUCCESS(HalpEfiSetTime(Time));
 #endif

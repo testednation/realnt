@@ -56,6 +56,7 @@ DBG_DEFAULT_CHANNEL(WINDOWS);
 #define FDTACPI_MAX_DEPTH                   16
 #define FDTACPI_MAX_INTERRUPT_HOPS          8
 #define FDTACPI_MAX_MSI_FRAMES              4
+#define FDTACPI_MAX_GICR_REGIONS            8
 #define FDTACPI_MSI_FRAME_SPI_OVERRIDE      0x00000001
 #define FDTACPI_ALIGNMENT                   16
 
@@ -92,8 +93,9 @@ typedef struct _FDTACPI_PLATFORM
     ULONG GicInterruptCells;
     ULONGLONG GicdBase;
     ULONGLONG GiccBase;
-    ULONGLONG GicrBase;
-    ULONGLONG GicrLength;
+    ULONG GicrCount;
+    ULONGLONG GicrBase[FDTACPI_MAX_GICR_REGIONS];
+    ULONGLONG GicrLength[FDTACPI_MAX_GICR_REGIONS];
     ULONG MsiFrameCount;
     ULONGLONG MsiFrameBase[FDTACPI_MAX_MSI_FRAMES];
     USHORT MsiSpiBase[FDTACPI_MAX_MSI_FRAMES];
@@ -283,20 +285,25 @@ FdtAcpiFindNode(
                                 FoundParent);
 }
 
-/* Only nodes whose bus addresses are CPU physical addresses can be described. */
+/* Read a node's reg entry and translate its bus address through all ancestor
+ * "ranges" properties to a CPU physical address. */
 static
 BOOLEAN
-FdtAcpiParentMapsOneToOne(
+FdtAcpiReadReg(
     _In_ PFDTACPI_PLATFORM Platform,
-    _In_ ULONG Parent)
+    _In_ ULONG Node,
+    _In_ ULONG Parent,
+    _In_ ULONG Index,
+    _Out_ PULONGLONG Base,
+    _Out_ PULONGLONG Size)
 {
-    ULONG Length;
+    if (!FdtReadReg(&Platform->Fdt, Node, Parent, Index, Base, Size))
+        return FALSE;
 
     if (Parent == Platform->Root)
         return TRUE;
 
-    /* TODO: translate addresses through a non-empty parent "ranges" */
-    return FdtGetProperty(&Platform->Fdt, Parent, "ranges", &Length) != NULL && Length == 0;
+    return FdtTranslateAddress(&Platform->Fdt, Parent, Base);
 }
 
 static
@@ -307,14 +314,23 @@ FdtAcpiReadInterruptParent(
     _In_ ULONG Parent,
     _Out_ PULONG Phandle)
 {
+    ULONG Current;
+    ULONG Depth;
+
     if (FdtReadU32(&Platform->Fdt, Node, "interrupt-parent", Phandle))
         return TRUE;
 
-    /* TODO: inherit interrupt-parent from ancestors above the direct parent */
-    if (Parent != FDT_NO_NODE &&
-        FdtReadU32(&Platform->Fdt, Parent, "interrupt-parent", Phandle))
+    Current = Parent;
+    for (Depth = 0; Depth < FDTACPI_MAX_DEPTH && Current != FDT_NO_NODE; Depth++)
     {
-        return TRUE;
+        if (FdtReadU32(&Platform->Fdt, Current, "interrupt-parent", Phandle))
+            return TRUE;
+
+        if (Current == Platform->Root)
+            break;
+
+        if (!FdtParentNode(&Platform->Fdt, Current, &Current))
+            break;
     }
 
     return FdtReadU32(&Platform->Fdt, Platform->Root, "interrupt-parent", Phandle);
@@ -407,7 +423,7 @@ FdtAcpiDescribeMsiFrames(
     {
         if (!FdtAcpiIsCompatible(&Platform->Fdt, Node, FdtAcpiGicV2mCompatible) ||
             !FdtAcpiIsEnabled(&Platform->Fdt, Node) ||
-            !FdtReadReg(&Platform->Fdt, Node, Platform->Gic, 0, &Base, &Size) ||
+            !FdtAcpiReadReg(Platform, Node, Platform->Gic, 0, &Base, &Size) ||
             Base == 0)
         {
             continue;
@@ -434,8 +450,7 @@ FdtAcpiDescribeGic(
     ULONG Parent;
 
     if (!FdtAcpiLocateGic(Platform, &Parent) ||
-        !FdtAcpiParentMapsOneToOne(Platform, Parent) ||
-        !FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 0, &Platform->GicdBase, &Size))
+        !FdtAcpiReadReg(Platform, Platform->Gic, Parent, 0, &Platform->GicdBase, &Size))
     {
         ERR("The device tree has no usable GIC\n");
         return FALSE;
@@ -446,14 +461,38 @@ FdtAcpiDescribeGic(
 
     if (Platform->GicVersion == 3)
     {
-        if (!FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 1, &Platform->GicrBase, &Platform->GicrLength))
-            return FALSE;
+        ULONG RegionCount = 1;
+        ULONG Index;
 
-        /* TODO: describe more than the first "#redistributor-regions" entry */
-        return TRUE;
+        if (FdtReadU32(&Platform->Fdt, Platform->Gic, "#redistributor-regions", &RegionCount))
+        {
+            if (RegionCount == 0)
+                RegionCount = 1;
+            if (RegionCount > FDTACPI_MAX_GICR_REGIONS)
+                RegionCount = FDTACPI_MAX_GICR_REGIONS;
+        }
+
+        Platform->GicrCount = 0;
+        for (Index = 0; Index < RegionCount; Index++)
+        {
+            if (!FdtAcpiReadReg(Platform,
+                                Platform->Gic,
+                                Parent,
+                                1 + Index,
+                                &Platform->GicrBase[Platform->GicrCount],
+                                &Platform->GicrLength[Platform->GicrCount]))
+            {
+                if (Index == 0)
+                    return FALSE;
+                break;
+            }
+            Platform->GicrCount++;
+        }
+
+        return Platform->GicrCount > 0;
     }
 
-    if (!FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 1, &Platform->GiccBase, &Size))
+    if (!FdtAcpiReadReg(Platform, Platform->Gic, Parent, 1, &Platform->GiccBase, &Size))
         return FALSE;
 
     FdtAcpiDescribeMsiFrames(Platform);
@@ -677,8 +716,7 @@ FdtAcpiDescribeUart(
     if (!Path || Length == 0 || Path[Length - 1] != '\0' ||
         !FdtResolvePath(&Platform->Fdt, Path, &Node, &Parent, NULL) ||
         Parent == FDT_NO_NODE || !FdtAcpiIsEnabled(&Platform->Fdt, Node) ||
-        !FdtAcpiParentMapsOneToOne(Platform, Parent) ||
-        !FdtReadReg(&Platform->Fdt, Node, Parent, 0, &Platform->UartBase, &Size))
+        !FdtAcpiReadReg(Platform, Node, Parent, 0, &Platform->UartBase, &Size))
     {
         return;
     }
@@ -933,7 +971,7 @@ FdtAcpiMadtLength(
                    sizeof(ARM64_ACPI_MADT_GENERIC_DISTRIBUTOR);
 
     if (Platform->GicVersion == 3)
-        Length += sizeof(ARM64_ACPI_MADT_GENERIC_REDISTRIBUTOR);
+        Length += Platform->GicrCount * sizeof(ARM64_ACPI_MADT_GENERIC_REDISTRIBUTOR);
 
     return Length + Platform->MsiFrameCount * sizeof(ARM64_ACPI_MADT_GENERIC_MSI_FRAME);
 }
@@ -984,11 +1022,14 @@ FdtAcpiBuildMadt(
     if (Platform->GicVersion == 3)
     {
         Gicr = (PARM64_ACPI_MADT_GENERIC_REDISTRIBUTOR)(Gicd + 1);
-        Gicr->Header.Type = ARM64_ACPI_MADT_TYPE_GENERIC_REDISTRIBUTOR;
-        Gicr->Header.Length = sizeof(*Gicr);
-        Gicr->BaseAddress = Platform->GicrBase;
-        Gicr->Length = (ULONG)Platform->GicrLength;
-        Frame = (PARM64_ACPI_MADT_GENERIC_MSI_FRAME)(Gicr + 1);
+        for (Index = 0; Index < Platform->GicrCount; Index++, Gicr++)
+        {
+            Gicr->Header.Type = ARM64_ACPI_MADT_TYPE_GENERIC_REDISTRIBUTOR;
+            Gicr->Header.Length = sizeof(*Gicr);
+            Gicr->BaseAddress = Platform->GicrBase[Index];
+            Gicr->Length = (ULONG)Platform->GicrLength[Index];
+        }
+        Frame = (PARM64_ACPI_MADT_GENERIC_MSI_FRAME)Gicr;
     }
     else
     {

@@ -73,8 +73,9 @@ HalpInitProcessor(
         HalpParseApicTables(LoaderBlock);
 
         /* Quiesce firmware's virtual-wire source only if dual 8259 PICs are present. */
-        if (HalpApicInfoTable.ProcessorCount == 0 ||
-            (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+        if (!(HalpPlatformQuirks & HALP_QUIRK_NO_PIC_MASKING) &&
+            (HalpApicInfoTable.ProcessorCount == 0 ||
+             (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT)))
         {
             __outbyte(PIC1_DATA_PORT, 0xFF);
             __outbyte(PIC2_DATA_PORT, 0xFF);

@@ -460,6 +460,9 @@ ApicExtendedModeUsable(VOID)
     INT CpuInfo[4];
     ULONG Index;
 
+    if (HalpPlatformQuirks & HALP_QUIRK_FORCE_XAPIC)
+        return FALSE;
+
     __cpuid(CpuInfo, 0);
     if (CpuInfo[0] < 1)
         return FALSE;
@@ -924,8 +927,9 @@ HalpRestoreInterruptControllers(VOID)
 
     ASSERT(!(__readeflags() & EFLAGS_INTERRUPT_MASK));
 
-    if (HalpApicInfoTable.ProcessorCount == 0 ||
-        (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+    if (!(HalpPlatformQuirks & HALP_QUIRK_NO_PIC_MASKING) &&
+        (HalpApicInfoTable.ProcessorCount == 0 ||
+         (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT)))
     {
         HalpInitializeLegacyPICs();
     }
@@ -953,8 +957,9 @@ HalpInitializePICs(IN BOOLEAN EnableInterrupts)
     _disable();
 
     /* Initialize and mask the legacy 8259 PICs only if MADT reports PCAT_COMPAT */
-    if (HalpApicInfoTable.ProcessorCount == 0 ||
-        (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT))
+    if (!(HalpPlatformQuirks & HALP_QUIRK_NO_PIC_MASKING) &&
+        (HalpApicInfoTable.ProcessorCount == 0 ||
+         (HalpApicInfoTable.MadtFlags & HALP_MADT_PCAT_COMPAT)))
     {
         HalpInitializeLegacyPICs();
     }
