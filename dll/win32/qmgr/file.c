@@ -578,11 +578,11 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
             UINT64 len = file->ranges[range_idx].Length;
 
             if (len == BG_LENGTH_TO_EOF)
-                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%llu-\r\n",
-                         (unsigned long long)start);
+                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%I64u-\r\n",
+                         start);
             else
-                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%llu-%llu\r\n",
-                         (unsigned long long)start, (unsigned long long)(start + len - 1));
+                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%I64u-%I64u\r\n",
+                         start, start + len - 1);
 
             if (!WinHttpAddRequestHeaders(req, range_hdr, ~0u,
                                           WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE))
@@ -861,6 +861,44 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
     URL_COMPONENTSW uc;
     BOOL ret;
 
+#ifdef __LIBERNT__
+    {
+        const WCHAR *slash = NULL, *p;
+        BOOL have_tmp = FALSE;
+
+        if (file->info.LocalName)
+        {
+            for (p = file->info.LocalName; *p; ++p)
+            {
+                if (*p == L'\\' || *p == L'/')
+                    slash = p;
+            }
+            if (slash && (size_t)(slash - file->info.LocalName) < ARRAY_SIZE(tmpDir) - 2)
+            {
+                size_t dir_len = (size_t)(slash - file->info.LocalName) + 1;
+                memcpy(tmpDir, file->info.LocalName, dir_len * sizeof(WCHAR));
+                tmpDir[dir_len] = 0;
+                if (GetTempFileNameW(tmpDir, L"BIT", 0, tmpName))
+                    have_tmp = TRUE;
+            }
+        }
+        if (!have_tmp)
+        {
+            if (!GetTempPathW(MAX_PATH, tmpDir))
+            {
+                ERR("Couldn't create temp file name: %ld\n", GetLastError());
+                transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
+                return FALSE;
+            }
+            if (!GetTempFileNameW(tmpDir, L"BIT", 0, tmpName))
+            {
+                ERR("Couldn't create temp file: %ld\n", GetLastError());
+                transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
+                return FALSE;
+            }
+        }
+    }
+#else
     if (!GetTempPathW(MAX_PATH, tmpDir))
     {
         ERR("Couldn't create temp file name: %ld\n", GetLastError());
@@ -876,6 +914,7 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
         transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
         return FALSE;
     }
+#endif
 
     EnterCriticalSection(&job->cs);
 #ifdef __LIBERNT__
