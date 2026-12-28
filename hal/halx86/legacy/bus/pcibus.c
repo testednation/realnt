@@ -573,13 +573,13 @@ HalpPciSetExtendedConfigWindow(
     HalpPciAddExtendedConfigWindow(0, BaseAddress, StartBus, EndBus);
 }
 
+#ifndef _MINIHAL_
 static
 PHALP_PCI_ECAM_WINDOW
 HalpPciFindExtendedConfigWindow(
     _In_ USHORT Segment,
     _In_ ULONG BusNumber)
 {
-#ifndef _MINIHAL_
     ULONG Index;
 
     for (Index = 0; Index < HalpPciExtendedConfigWindowCount; Index++)
@@ -593,12 +593,9 @@ HalpPciFindExtendedConfigWindow(
             return Window;
         }
     }
-#else
-    UNREFERENCED_PARAMETER(Segment);
-    UNREFERENCED_PARAMETER(BusNumber);
-#endif
     return NULL;
 }
+#endif
 
 static
 PUCHAR
