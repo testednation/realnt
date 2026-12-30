@@ -3116,8 +3116,9 @@ static BOOL DrawFramePipelines(void)
 {
     Texture Target = {}, Image = {}, Table = {};
     const LONG Width = 96, Height = 96;
+    static const BYTE ZeroTable[256 * 2 * 2 * sizeof(FLOAT)] = {};
     BOOL Success = CreateTexture(Target, Width, Height, TRUE) && CreateTexture(Image, Width, Height, TRUE) &&
-                   CreateTexture(Table, 256, 2, FALSE, NULL, 0, DXGI_FORMAT_R32G32_FLOAT);
+                   CreateTexture(Table, 256, 2, FALSE, ZeroTable, 256 * 2 * sizeof(FLOAT), DXGI_FORMAT_R32G32_FLOAT);
 
     for (ULONG Index = 0; Success && Index < ARRAYSIZE(FramePipelines); ++Index)
     {
