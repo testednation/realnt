@@ -685,6 +685,7 @@ TranslateNtStatusError(NTSTATUS Status)
           return WSAEHOSTUNREACH;
 
        case STATUS_INVALID_PARAMETER:
+       case STATUS_OBJECT_NAME_INVALID:
           return WSAEINVAL;
 
        case STATUS_CANCELLED:
