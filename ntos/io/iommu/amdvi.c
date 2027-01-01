@@ -551,8 +551,9 @@ IopAmdviPrepareUnit(
 {
     if (Unit->Registers->Control & AMDVI_CONTROL_ENABLE)
     {
-        DPRINT1("AMD-Vi: the firmware left translation on, which is not taken over\n");
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        DPRINT1("AMD-Vi: taking over pre-boot firmware translation\n");
+        Unit->Registers->Control &= ~(AMDVI_CONTROL_ENABLE | AMDVI_CONTROL_COMMANDS | AMDVI_CONTROL_EVENTS);
+        KeMemoryBarrier();
     }
     if (Unit->Commands == NULL)
         Unit->Commands = (PAMDVI_COMMAND)IopDmaAllocateTable();

@@ -162,15 +162,23 @@ KeStartAllProcessors(VOID)
         {
             if ((KeQueryInterruptTime() - StartTime) >= AP_START_WAIT_TIME)
             {
-                KeBugCheckEx(CLOCK_WATCHDOG_TIMEOUT,
-                             (ULONG_PTR)(AP_START_WAIT_TIME / KeMaximumIncrement),
-                             0,
-                             (ULONG_PTR)&APInfo->Pcr.Prcb,
-                             ProcessorCount);
+                DPRINT1("KeStartAllProcessors: CPU %lu failed to respond within %I64u ms; marking offline and continuing degraded\n",
+                        ProcessorCount,
+                        AP_START_WAIT_TIME / 10000);
+                KeLoaderBlock->Prcb = 0;
+                KeLoaderBlock->KernelStack = 0;
+                KeLoaderBlock->Thread = 0;
+                break;
             }
 
             KeMemoryBarrier();
             YieldProcessor();
+        }
+
+        if (KeLoaderBlock->KernelStack == 0 && !KiIsProcessorInSet(KeActiveProcessors.Bitmap, ProcessorCount))
+        {
+            /* AP did not claim the allocation; stop bringing up additional APs on the shared stub */
+            break;
         }
 
         APInfo = NULL;
@@ -189,11 +197,10 @@ KeStartAllProcessors(VOID)
         {
             if ((KeQueryInterruptTime() - StartTime) >= AP_START_WAIT_TIME)
             {
-                KeBugCheckEx(CLOCK_WATCHDOG_TIMEOUT,
-                             (ULONG_PTR)(AP_START_WAIT_TIME / KeMaximumIncrement),
-                             0,
-                             (ULONG_PTR)KiProcessorBlock[Index],
-                             Index);
+                DPRINT1("KeStartAllProcessors: CPU %lu did not enter active set within %I64u ms; continuing degraded\n",
+                        Index,
+                        AP_START_WAIT_TIME / 10000);
+                break;
             }
 
             KeMemoryBarrier();

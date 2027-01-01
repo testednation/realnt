@@ -73,7 +73,7 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #endif
 #endif
 
-#define XHCI_COMMAND_TIMEOUT_MS 100
+#define XHCI_COMMAND_TIMEOUT_MS 5000
 #define XHCI_DEBUG_COMMAND_MS   1000
 #define XHCI_DEBUG_OFFER_STEP_MS 20
 #define XHCI_DEBUG_OFFER_WAIT_MS 3000
@@ -10310,6 +10310,40 @@ XHCI_DetectHardwareQuirks(
                                  XHCI_QUIRK_QEMU_CONFIG_EP_ORDER |
                                  XHCI_QUIRK_QEMU_PORT_RESET;
             DPRINT("usbxhci: detected qemu-xhci, enabling QEMU quirks\n");
+        }
+        else if (VendorId == 0x1B21)
+        {
+            /* ASMedia ASM1042/1142/1242/2142/3242: unreliable U1/U2 LPM and 64-bit DMA on older silicon */
+            Extension->Quirks |= XHCI_QUIRK_LIMIT_U1U2 | XHCI_QUIRK_SLOW_HARD_RESET;
+            if (DeviceId == 0x1042 || DeviceId == 0x1142)
+                Extension->Quirks |= XHCI_QUIRK_FORCE_32BIT_DMA;
+            DPRINT1("usbxhci: detected ASMedia controller %04x:%04x, applying quirks 0x%lx\n",
+                    VendorId, DeviceId, Extension->Quirks);
+        }
+        else if (VendorId == 0x1106 && DeviceId == 0x3483)
+        {
+            /* VIA VL805 (RPi4 and PCIe add-in cards) */
+            Extension->Quirks |= XHCI_QUIRK_LIMIT_U1U2 | XHCI_QUIRK_SLOW_HARD_RESET;
+        }
+        else if (VendorId == 0x1022)
+        {
+            /* AMD FCH / Promontory controllers */
+            Extension->Quirks |= XHCI_QUIRK_LIMIT_U1U2;
+            if (DeviceId == 0x7814 || DeviceId == 0x7914)
+                Extension->Quirks |= XHCI_QUIRK_SLOW_HARD_RESET;
+        }
+        else if (VendorId == 0x8086 &&
+                 (DeviceId == 0x1E31 || DeviceId == 0x8C31 || DeviceId == 0x8CB1 ||
+                  DeviceId == 0x9C31 || DeviceId == 0x9CB1))
+        {
+            /* Intel Panther Point / Lynx Point / Wildcat Point xHCI */
+            Extension->Quirks |= XHCI_QUIRK_LIMIT_U1U2 | XHCI_QUIRK_LEGACY_BIOS_HANDOFF;
+        }
+        else if ((VendorId == 0x1033 && DeviceId == 0x0194) ||
+                 (VendorId == 0x1912 && (DeviceId == 0x0014 || DeviceId == 0x0015)))
+        {
+            /* NEC / Renesas uPD720200/720201/720202 */
+            Extension->Quirks |= XHCI_QUIRK_LIMIT_U1U2 | XHCI_QUIRK_SLOW_HARD_RESET;
         }
     }
     else if (Extension->Resources && Extension->Resources->IoSpaceLength >= XHCI_DWC3_GSNPSID + sizeof(ULONG))

@@ -101,7 +101,19 @@ if(DEFINED EFI_PLATFORM_ID)
         message(STATUS "UEFI network boot drivers: ${_uefi_driver_files}")
     endif()
 
+    set(_efisys_codesign_command)
+    if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY AND BOOTLOADER_UEFI)
+        file(GENERATE
+            OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/efisys.sign.lst
+            CONTENT "EFI/BOOT/boot${EFI_PLATFORM_ID}.efi=$<TARGET_FILE:${_uefi_loader}>\nEFI/LiberNT/Boot/winload.efi=$<TARGET_FILE:winload>\n")
+        set(_efisys_codesign_command
+            COMMAND ${CODESIGN_PYTHON_EXECUTABLE} ${REACTOS_SOURCE_DIR}/sdk/tools/codesign_image.py
+                --osslsigncode ${OSSLSIGNCODE_PROGRAM} --cert ${LIBERNT_CODESIGN_CERT} --key ${LIBERNT_CODESIGN_KEY}
+                --root ${REACTOS_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/efisys.sign.lst)
+    endif()
+
     add_custom_target(efisys
+        ${_efisys_codesign_command}
         COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_CURRENT_BINARY_DIR}/efisys.bin
         COMMAND native-fatten ${CMAKE_CURRENT_BINARY_DIR}/efisys.bin -format ${_efisys_sectors} EFIBOOT
             ${_efisys_boot_options}
@@ -148,8 +160,9 @@ endif()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/bootfiles.sort ${ISO_SORT_FILE_DATA})
 
 # ISO image identifier names
-set(ISO_MANUFACTURER "LiberNT Project") # For both the publisher and the preparer
-set(ISO_VOLNAME      "LiberNT")         # For both the Volume ID and the Volume set ID
+set(ISO_MANUFACTURER "RealNT Project") # For both the publisher and the preparer
+set(ISO_VOLNAME      "RealNT")         # For both the Volume ID and the Volume set ID
+set(REALNT_ISO_FILENAME "RealNT-${KERNEL_VERSION_MAJOR}.${KERNEL_VERSION_MINOR}.${KERNEL_VERSION_PATCH_LEVEL}-${ARCH}.iso")
 
 # ISO image options
 # Preserve Windows DLL names such as avformat-62.dll in the primary ISO directory.
@@ -193,7 +206,7 @@ if(DEFINED EFI_PLATFORM_ID)
         list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
     endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/${REALNT_ISO_FILENAME} ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
 endif()
 
 
@@ -217,6 +230,7 @@ function(add_user_profile_dirs _image_filelist _rootdir _username)
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/AppData/Local/Microsoft/Windows/History=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/AppData/Local/Microsoft/Windows/INetCache=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/AppData/Local/Temp=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
+    file(APPEND ${_image_filelist} "${_rootdir}/${_username}/AppData/LocalLow=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/Desktop=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/Favorites=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
     file(APPEND ${_image_filelist} "${_rootdir}/${_username}/Documents=${CMAKE_CURRENT_BINARY_DIR}/empty\n")
@@ -376,7 +390,7 @@ endif()
 add_custom_target(liberntiso ALL
     COMMAND ${_bootcd_list_command}
     ${_bootcd_wim_command}
-    COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/LiberNT.iso
+    COMMAND native-mkisofs -quiet -o ${REACTOS_BINARY_DIR}/${REALNT_ISO_FILENAME}
         ${ISO_COMMON_OPTIONS} ${ISO_BOOT_OPTIONS} ${ISO_BOOT_FILES_OPTIONS} ${ISO_LAYOUT_OPTIONS}
         -path-list ${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
     ${BOOTCD_HYBRID_COMMAND}
@@ -384,7 +398,7 @@ add_custom_target(liberntiso ALL
     VERBATIM)
 string(ASCII 27 _escape)
 add_custom_target(bootcd
-    COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds LiberNT.iso${_escape}[0m"
+    COMMAND ${CMAKE_COMMAND} -E echo "${_escape}[33mWarning bootcd is deprecated as ninja liberntiso now builds ${REALNT_ISO_FILENAME}${_escape}[0m"
     VERBATIM)
 add_dependencies(bootcd liberntiso)
 if(_bootcd_wim_command)

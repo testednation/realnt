@@ -98,11 +98,19 @@ Amd64LateDebugPutChar(
     UCHAR Character)
 {
     ULONG Spins;
+    UCHAR Status;
+
+    Status = __inbyte(AMD64_COM1 + AMD64_COM_STATUS);
+    if (Status == 0xFF)
+        return;
 
     for (Spins = 0; Spins < AMD64_COM_SPINS; Spins++)
     {
-        if (__inbyte(AMD64_COM1 + AMD64_COM_STATUS) & AMD64_COM_READY)
+        if (Status & AMD64_COM_READY)
             break;
+        Status = __inbyte(AMD64_COM1 + AMD64_COM_STATUS);
+        if (Status == 0xFF)
+            return;
     }
 
     __outbyte(AMD64_COM1, Character);
@@ -196,6 +204,10 @@ OslArchDescriptorType(
     return Type;
 }
 
+#define AMD64_KSEG0_RUNTIME_LIMIT  0x0000010000000000ULL
+#define AMD64_HIGH_RUNTIME_VA_BASE 0xFFFFF88000000000ULL
+static ULONG64 Amd64HighRuntimeCursor = AMD64_HIGH_RUNTIME_VA_BASE;
+
 BOOLEAN
 OslArchMapFirmwareRuntime(
     _In_ ULONGLONG PhysicalStart,
@@ -204,10 +216,25 @@ OslArchMapFirmwareRuntime(
     _In_ BOOLEAN Executable,
     _Out_ PULONGLONG VirtualStart)
 {
-    ULONG64 VirtualAddress = KSEG0_BASE + PhysicalStart;
+    ULONG64 ByteLength = PageCount << MM_PAGE_SHIFT;
+    ULONG64 VirtualAddress;
     PHARDWARE_PTE Pte;
 
     UNREFERENCED_PARAMETER(Executable);
+
+    if (PageCount == 0 || ByteLength < PageCount)
+        return FALSE;
+
+    if (PhysicalStart < AMD64_KSEG0_RUNTIME_LIMIT &&
+        ByteLength <= AMD64_KSEG0_RUNTIME_LIMIT - PhysicalStart)
+    {
+        VirtualAddress = KSEG0_BASE + PhysicalStart;
+    }
+    else
+    {
+        VirtualAddress = Amd64HighRuntimeCursor;
+        Amd64HighRuntimeCursor += ByteLength;
+    }
 
     *VirtualStart = VirtualAddress;
     for (; PageCount; PageCount--, VirtualAddress += MM_PAGE_SIZE, PhysicalStart += MM_PAGE_SIZE)
@@ -364,11 +391,24 @@ OslArchReserveFirmwareMemory(
     UNREFERENCED_PARAMETER(LoaderBlock);
 }
 
+#define AMD64_CR4_LA57 0x1000ULL
+
 static
 VOID
 Amd64SaveFirmwareIdentity(VOID)
 {
-    PHARDWARE_PTE Pml4 = (PHARDWARE_PTE)(ULONG_PTR)(__readcr3() & 0x000FFFFFFFFFF000ULL);
+    PHARDWARE_PTE TopTable = (PHARDWARE_PTE)(ULONG_PTR)(__readcr3() & 0x000FFFFFFFFFF000ULL);
+    PHARDWARE_PTE Pml4 = TopTable;
+
+    if (__readcr4() & AMD64_CR4_LA57)
+    {
+        if (!TopTable[0].Valid)
+        {
+            RtlZeroMemory(Amd64FirmwareLow, sizeof(Amd64FirmwareLow));
+            return;
+        }
+        Pml4 = (PHARDWARE_PTE)(ULONG_PTR)((ULONG64)TopTable[0].PageFrameNumber << MM_PAGE_SHIFT);
+    }
 
     RtlCopyMemory(Amd64FirmwareLow, Pml4, sizeof(Amd64FirmwareLow));
 }

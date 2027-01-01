@@ -105,6 +105,7 @@ typedef struct _PROC_FEATURES
     BOOLEAN Est;
     BOOLEAN Hwp;
     BOOLEAN HwpEpp;
+    BOOLEAN AmdCppc;
     BOOLEAN Feedback;
 } PROC_FEATURES, *PPROC_FEATURES;
 

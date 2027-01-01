@@ -19,6 +19,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __LIBERNT__
+#include <stdio.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
@@ -82,6 +85,9 @@ static ULONG WINAPI BackgroundCopyFile_Release(
     if (ref == 0)
     {
         IBackgroundCopyJob4_Release(&file->owner->IBackgroundCopyJob4_iface);
+#ifdef __LIBERNT__
+        free(file->ranges);
+#endif
         free(file->info.LocalName);
         free(file->info.RemoteName);
         free(file);
@@ -133,9 +139,46 @@ static HRESULT WINAPI BackgroundCopyFile_GetFileRanges(
     DWORD *RangeCount,
     BG_FILE_RANGE **Ranges)
 {
+#ifdef __LIBERNT__
+    BackgroundCopyFileImpl *file = impl_from_IBackgroundCopyFile2(iface);
+    BG_FILE_RANGE *out;
+    DWORD count;
+
+    TRACE("(%p)->(%p %p)\n", file, RangeCount, Ranges);
+
+    if (!RangeCount || !Ranges)
+        return E_INVALIDARG;
+
+    EnterCriticalSection(&file->owner->cs);
+    count = file->range_count ? file->range_count : 1;
+    out = CoTaskMemAlloc(count * sizeof(BG_FILE_RANGE));
+    if (!out)
+    {
+        LeaveCriticalSection(&file->owner->cs);
+        return E_OUTOFMEMORY;
+    }
+
+    if (file->range_count)
+    {
+        memcpy(out, file->ranges, file->range_count * sizeof(BG_FILE_RANGE));
+    }
+    else
+    {
+        out[0].InitialOffset = 0;
+        out[0].Length = (file->fileProgress.BytesTotal != BG_SIZE_UNKNOWN)
+                            ? file->fileProgress.BytesTotal
+                            : BG_LENGTH_TO_EOF;
+    }
+    LeaveCriticalSection(&file->owner->cs);
+
+    *RangeCount = count;
+    *Ranges = out;
+    return S_OK;
+#else
     BackgroundCopyFileImpl *file = impl_from_IBackgroundCopyFile2(iface);
     FIXME("(%p)->(%p %p)\n", file, RangeCount, Ranges);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI BackgroundCopyFile_SetRemoteName(
@@ -200,12 +243,19 @@ static HRESULT hresult_from_http_response(DWORD code)
 {
     switch (code)
     {
-    case 200: return S_OK;
+    case 200:
+#ifdef __LIBERNT__
+    case 206:
+#endif
+        return S_OK;
     case 400: return BG_E_HTTP_ERROR_400;
     case 401: return BG_E_HTTP_ERROR_401;
     case 404: return BG_E_HTTP_ERROR_404;
     case 407: return BG_E_HTTP_ERROR_407;
     case 414: return BG_E_HTTP_ERROR_414;
+#ifdef __LIBERNT__
+    case 416: return BG_E_INSUFFICIENT_RANGE_SUPPORT;
+#endif
     case 501: return BG_E_HTTP_ERROR_501;
     case 503: return BG_E_HTTP_ERROR_503;
     case 504: return BG_E_HTTP_ERROR_504;
@@ -311,6 +361,9 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
         if (WinHttpQueryHeaders(handle, WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,
                                 NULL, &code, &size, NULL))
         {
+#ifdef __LIBERNT__
+            file->http_status = code;
+#endif
             if ((job->error.code = hresult_from_http_response(code)))
             {
                 EnterCriticalSection(&job->cs);
@@ -342,10 +395,13 @@ static void CALLBACK progress_callback_http(HINTERNET handle, DWORD_PTR context,
                                 NULL, &len, &size, NULL))
         {
 #ifdef __LIBERNT__
-            EnterCriticalSection(&job->cs);
-            file->fileProgress.BytesTotal = len;
-            update_job_bytes_total(job);
-            LeaveCriticalSection(&job->cs);
+            if (!file->range_count)
+            {
+                EnterCriticalSection(&job->cs);
+                file->fileProgress.BytesTotal = len;
+                update_job_bytes_total(job);
+                LeaveCriticalSection(&job->cs);
+            }
 #else
             file->fileProgress.BytesTotal = len;
 #endif
@@ -451,12 +507,15 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
                                const WCHAR *tmpfile)
 {
     BackgroundCopyJobImpl *job = file->owner;
-    HANDLE handle;
+    HANDLE handle = INVALID_HANDLE_VALUE;
     HINTERNET ses, con = NULL, req = NULL;
     DWORD flags = (uc->nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
     char buf[4096];
     BOOL ret = FALSE;
     DWORD written;
+#ifdef __LIBERNT__
+    DWORD range_idx, range_total;
+#endif
 
     transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_CONNECTING);
 
@@ -465,6 +524,165 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
     if (!WinHttpSetOption(ses, WINHTTP_OPTION_CONTEXT_VALUE, &file, sizeof(file))) goto done;
 
     if (!(con = WinHttpConnect(ses, uc->lpszHostName, uc->nPort, 0))) goto done;
+
+#ifdef __LIBERNT__
+    if (file->range_count > 0)
+    {
+        UINT64 total_len = 0;
+        BOOL known_total = TRUE;
+
+        for (range_idx = 0; range_idx < file->range_count; ++range_idx)
+        {
+            if (file->ranges[range_idx].Length == BG_LENGTH_TO_EOF)
+            {
+                known_total = FALSE;
+                break;
+            }
+            total_len += file->ranges[range_idx].Length;
+        }
+        if (known_total)
+        {
+            EnterCriticalSection(&job->cs);
+            file->fileProgress.BytesTotal = total_len;
+            update_job_bytes_total(job);
+            LeaveCriticalSection(&job->cs);
+        }
+        range_total = file->range_count;
+    }
+    else
+    {
+        range_total = 1;
+    }
+
+    for (range_idx = 0; range_idx < range_total; ++range_idx)
+    {
+        UINT64 skip_bytes = 0;
+        UINT64 remaining = BG_LENGTH_TO_EOF;
+
+        file->http_status = 0;
+        if (!(req = WinHttpOpenRequest(con, NULL, uc->lpszUrlPath, NULL, NULL, NULL, flags)))
+        {
+            ret = FALSE;
+            goto done;
+        }
+        if (!set_request_credentials(req, job))
+        {
+            ret = FALSE;
+            goto done;
+        }
+
+        if (file->range_count > 0)
+        {
+            WCHAR range_hdr[96];
+            UINT64 start = file->ranges[range_idx].InitialOffset;
+            UINT64 len = file->ranges[range_idx].Length;
+
+            if (len == BG_LENGTH_TO_EOF)
+                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%I64u-\r\n",
+                         start);
+            else
+                swprintf(range_hdr, ARRAY_SIZE(range_hdr), L"Range: bytes=%I64u-%I64u\r\n",
+                         start, start + len - 1);
+
+            if (!WinHttpAddRequestHeaders(req, range_hdr, ~0u,
+                                          WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE))
+            {
+                ret = FALSE;
+                goto done;
+            }
+            remaining = len;
+        }
+
+        if (!(WinHttpSendRequest(req, job->http_options.headers, ~0u, NULL, 0, 0, (DWORD_PTR)file)))
+        {
+            ret = FALSE;
+            goto done;
+        }
+        if (wait_for_completion(job) || FAILED(job->error.code))
+        {
+            ret = FALSE;
+            goto done;
+        }
+
+        if (!(WinHttpReceiveResponse(req, NULL)))
+        {
+            ret = FALSE;
+            goto done;
+        }
+        if (wait_for_completion(job) || FAILED(job->error.code))
+        {
+            ret = FALSE;
+            goto done;
+        }
+
+        if (range_idx == 0)
+        {
+            transitionJobState(job, BG_JOB_STATE_CONNECTING, BG_JOB_STATE_TRANSFERRING);
+            handle = CreateFileW(tmpfile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (handle == INVALID_HANDLE_VALUE)
+            {
+                ret = FALSE;
+                goto done;
+            }
+        }
+
+        if (file->range_count > 0 && file->http_status == 200)
+            skip_bytes = file->ranges[range_idx].InitialOffset;
+
+        for (;;)
+        {
+            const char *write_ptr;
+            DWORD to_write;
+
+            if (file->range_count > 0 && remaining == 0)
+            {
+                ret = TRUE;
+                break;
+            }
+
+            file->read_size = 0;
+            if (!(ret = WinHttpReadData(req, buf, sizeof(buf), NULL))) break;
+            if (wait_for_completion(job) || FAILED(job->error.code))
+            {
+                ret = FALSE;
+                break;
+            }
+            if (!file->read_size) break;
+
+            write_ptr = buf;
+            to_write = file->read_size;
+            if (skip_bytes)
+            {
+                if (skip_bytes >= to_write)
+                {
+                    skip_bytes -= to_write;
+                    continue;
+                }
+                write_ptr += (DWORD)skip_bytes;
+                to_write -= (DWORD)skip_bytes;
+                skip_bytes = 0;
+            }
+            if (file->range_count > 0 && remaining != BG_LENGTH_TO_EOF && to_write > remaining)
+                to_write = (DWORD)remaining;
+
+            if (to_write && !(ret = WriteFile(handle, write_ptr, to_write, &written, NULL))) break;
+
+            if (file->range_count > 0 && remaining != BG_LENGTH_TO_EOF)
+                remaining -= to_write;
+
+            EnterCriticalSection(&job->cs);
+            file->fileProgress.BytesTransferred += to_write;
+            job->jobProgress.BytesTransferred += to_write;
+            job->transient_since = 0;
+            LeaveCriticalSection(&job->cs);
+        }
+
+        WinHttpCloseHandle(req);
+        req = NULL;
+        if (!ret)
+            goto done;
+    }
+#else
     if (!(req = WinHttpOpenRequest(con, NULL, uc->lpszUrlPath, NULL, NULL, NULL, flags))) goto done;
     if (!set_request_credentials(req, job)) goto done;
 
@@ -494,15 +712,13 @@ static BOOL transfer_file_http(BackgroundCopyFileImpl *file, URL_COMPONENTSW *uc
         EnterCriticalSection(&job->cs);
         file->fileProgress.BytesTransferred += file->read_size;
         job->jobProgress.BytesTransferred += file->read_size;
-#ifdef __LIBERNT__
-        job->transient_since = 0;
-#endif
         LeaveCriticalSection(&job->cs);
     }
-
-    CloseHandle(handle);
+#endif
 
 done:
+    if (handle != INVALID_HANDLE_VALUE)
+        CloseHandle(handle);
 #ifdef __LIBERNT__
     if (!ret && !FAILED(job->error.code))
     {
@@ -564,6 +780,70 @@ static BOOL transfer_file_local(BackgroundCopyFileImpl *file, const WCHAR *tmpna
     else
         ptr = file->info.RemoteName;
 
+#ifdef __LIBERNT__
+    if (file->range_count > 0)
+    {
+        HANDLE src = CreateFileW(ptr, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        HANDLE dst = INVALID_HANDLE_VALUE;
+        char buf[4096];
+        DWORD i;
+
+        ret = FALSE;
+        if (src != INVALID_HANDLE_VALUE)
+            dst = CreateFileW(tmpname, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+        if (src != INVALID_HANDLE_VALUE && dst != INVALID_HANDLE_VALUE)
+        {
+            ret = TRUE;
+            for (i = 0; i < file->range_count && ret; ++i)
+            {
+                LARGE_INTEGER off;
+                UINT64 remaining = file->ranges[i].Length;
+
+                off.QuadPart = (LONGLONG)file->ranges[i].InitialOffset;
+                if (!SetFilePointerEx(src, off, NULL, FILE_BEGIN))
+                {
+                    ret = FALSE;
+                    break;
+                }
+                while (remaining != 0)
+                {
+                    DWORD want = sizeof(buf), got = 0, written = 0;
+                    if (remaining != BG_LENGTH_TO_EOF && want > remaining)
+                        want = (DWORD)remaining;
+                    if (!ReadFile(src, buf, want, &got, NULL))
+                    {
+                        ret = FALSE;
+                        break;
+                    }
+                    if (!got)
+                        break;
+                    if (!WriteFile(dst, buf, got, &written, NULL) || written != got)
+                    {
+                        ret = FALSE;
+                        break;
+                    }
+                    if (remaining != BG_LENGTH_TO_EOF)
+                        remaining -= got;
+                    EnterCriticalSection(&job->cs);
+                    file->fileProgress.BytesTransferred += got;
+                    job->jobProgress.BytesTransferred += got;
+                    LeaveCriticalSection(&job->cs);
+                }
+            }
+        }
+        if (dst != INVALID_HANDLE_VALUE) CloseHandle(dst);
+        if (src != INVALID_HANDLE_VALUE) CloseHandle(src);
+        if (!ret)
+        {
+            WARN("Local range copy failed: error %lu\n", GetLastError());
+            transitionJobState(job, BG_JOB_STATE_TRANSFERRING, BG_JOB_STATE_ERROR);
+        }
+        SetEvent(job->done);
+        return ret;
+    }
+#endif
+
     if (!(ret = CopyFileExW(ptr, tmpname, progress_callback_local, file, NULL, 0)))
     {
         WARN("Local file copy failed: error %lu\n", GetLastError());
@@ -581,6 +861,44 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
     URL_COMPONENTSW uc;
     BOOL ret;
 
+#ifdef __LIBERNT__
+    {
+        const WCHAR *slash = NULL, *p;
+        BOOL have_tmp = FALSE;
+
+        if (file->info.LocalName)
+        {
+            for (p = file->info.LocalName; *p; ++p)
+            {
+                if (*p == L'\\' || *p == L'/')
+                    slash = p;
+            }
+            if (slash && (size_t)(slash - file->info.LocalName) < ARRAY_SIZE(tmpDir) - 2)
+            {
+                size_t dir_len = (size_t)(slash - file->info.LocalName) + 1;
+                memcpy(tmpDir, file->info.LocalName, dir_len * sizeof(WCHAR));
+                tmpDir[dir_len] = 0;
+                if (GetTempFileNameW(tmpDir, L"BIT", 0, tmpName))
+                    have_tmp = TRUE;
+            }
+        }
+        if (!have_tmp)
+        {
+            if (!GetTempPathW(MAX_PATH, tmpDir))
+            {
+                ERR("Couldn't create temp file name: %ld\n", GetLastError());
+                transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
+                return FALSE;
+            }
+            if (!GetTempFileNameW(tmpDir, L"BIT", 0, tmpName))
+            {
+                ERR("Couldn't create temp file: %ld\n", GetLastError());
+                transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
+                return FALSE;
+            }
+        }
+    }
+#else
     if (!GetTempPathW(MAX_PATH, tmpDir))
     {
         ERR("Couldn't create temp file name: %ld\n", GetLastError());
@@ -596,6 +914,7 @@ BOOL processFile(BackgroundCopyFileImpl *file, BackgroundCopyJobImpl *job)
         transitionJobState(job, BG_JOB_STATE_QUEUED, BG_JOB_STATE_TRANSIENT_ERROR);
         return FALSE;
     }
+#endif
 
     EnterCriticalSection(&job->cs);
 #ifdef __LIBERNT__

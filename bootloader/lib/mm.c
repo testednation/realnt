@@ -108,10 +108,46 @@ MmInitializeMemoryManager(VOID)
     if (Highest <= Lowest)
         return FALSE;
 
-    Table = FwAllocatePages((SIZE_T)(Highest - Lowest) * sizeof(PAGE_LOOKUP_TABLE_ITEM));
-    MmOwnedPages = FwAllocatePages((SIZE_T)(Highest - Lowest));
+    Table = NULL;
+    MmOwnedPages = NULL;
+    if ((Highest - Lowest) <= ((SIZE_T)-1) / sizeof(PAGE_LOOKUP_TABLE_ITEM))
+    {
+        Table = FwAllocatePages((SIZE_T)(Highest - Lowest) * sizeof(PAGE_LOOKUP_TABLE_ITEM));
+        if (Table)
+            MmOwnedPages = FwAllocatePages((SIZE_T)(Highest - Lowest));
+    }
+
+    /*
+     * On bare-metal machines with high ACPI/runtime regions far above usable RAM,
+     * spanning [Lowest, Highest] across non-RAM descriptors can exceed available
+     * contiguous memory or overflow 32-bit SIZE_T. Retry spanning usable RAM only.
+     */
     if (!Table || !MmOwnedPages)
-        return FALSE;
+    {
+        Lowest = (PFN_NUMBER)-1;
+        Highest = 0;
+        for (i = 0; i < Count; i++)
+        {
+            if (Map[i].PageCount == 0)
+                continue;
+            if (Map[i].MemoryType != LoaderFree &&
+                Map[i].MemoryType != LoaderLoadedProgram &&
+                Map[i].MemoryType != LoaderFirmwareTemporary)
+            {
+                continue;
+            }
+            Lowest = min(Lowest, Map[i].BasePage);
+            Highest = max(Highest, Map[i].BasePage + Map[i].PageCount);
+        }
+
+        if (Highest <= Lowest || (Highest - Lowest) > ((SIZE_T)-1) / sizeof(PAGE_LOOKUP_TABLE_ITEM))
+            return FALSE;
+
+        Table = FwAllocatePages((SIZE_T)(Highest - Lowest) * sizeof(PAGE_LOOKUP_TABLE_ITEM));
+        MmOwnedPages = Table ? FwAllocatePages((SIZE_T)(Highest - Lowest)) : NULL;
+        if (!Table || !MmOwnedPages)
+            return FALSE;
+    }
 
     for (Page = 0; Page < Highest - Lowest; Page++)
     {

@@ -1360,12 +1360,105 @@ Tpm2Pnp(
 
 static
 NTSTATUS
+Tpm2Shutdown(
+    _In_ PTPM2_DEVICE_EXTENSION DeviceExtension,
+    _In_ USHORT ShutdownType)
+{
+    /* TPM2_Shutdown (CC 0x00000145): tag=ST_NO_SESSIONS (0x8001), size=12, type=SU_CLEAR(0)/SU_STATE(1) */
+    UCHAR Command[12] = {0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x01, 0x45, 0x00, 0x00};
+    UCHAR Response[32];
+    ULONG ResponseLength;
+    ULONG TpmResult;
+    NTSTATUS Status;
+
+    Command[10] = (UCHAR)(ShutdownType >> 8);
+    Command[11] = (UCHAR)(ShutdownType & 0xFF);
+    Status = Tpm2SubmitHardware(DeviceExtension, Command, sizeof(Command), Response, sizeof(Response), &ResponseLength);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (ResponseLength < TPM2_HEADER_SIZE)
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    TpmResult = Tpm2ReadBigEndian32(Response + 6);
+    return TpmResult == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+static
+NTSTATUS
+Tpm2ResumeChip(
+    _In_ PTPM2_DEVICE_EXTENSION DeviceExtension)
+{
+    /* TPM2_Startup(TPM_SU_STATE = 0x0001) after S3/S4; firmware may already have run it (TPM_RC_INITIALIZE). */
+    UCHAR Command[12] = {0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x01, 0x44, 0x00, 0x01};
+    UCHAR Response[32];
+    ULONG ResponseLength;
+    ULONG TpmResult;
+    NTSTATUS Status;
+
+    Status = Tpm2SubmitHardware(DeviceExtension, Command, sizeof(Command), Response, sizeof(Response), &ResponseLength);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (ResponseLength < TPM2_HEADER_SIZE)
+        return STATUS_DEVICE_PROTOCOL_ERROR;
+    TpmResult = Tpm2ReadBigEndian32(Response + 6);
+    if (TpmResult == 0 || TpmResult == TPM2_RC_INITIALIZE)
+        return STATUS_SUCCESS;
+    return Tpm2Startup(DeviceExtension);
+}
+
+static
+NTSTATUS
 NTAPI
 Tpm2Power(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     PTPM2_DEVICE_EXTENSION DeviceExtension = DeviceObject->DeviceExtension;
+    PIO_STACK_LOCATION IrpStack = IoGetCurrentIrpStackLocation(Irp);
+
+    if (IrpStack->MinorFunction == IRP_MN_SET_POWER &&
+        IrpStack->Parameters.Power.Type == SystemPowerState &&
+        DeviceExtension->Started)
+    {
+        SYSTEM_POWER_STATE TargetState = IrpStack->Parameters.Power.State.SystemState;
+
+        if (TargetState >= PowerSystemSleeping1 && TargetState <= PowerSystemHibernate)
+        {
+            if (NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
+            {
+                KeWaitForSingleObject(&DeviceExtension->CommandMutex, Executive, KernelMode, FALSE, NULL);
+                if (DeviceExtension->Started)
+                {
+                    NTSTATUS ShutdownStatus = Tpm2Shutdown(DeviceExtension, 0x0001);
+                    if (!NT_SUCCESS(ShutdownStatus))
+                        DPRINT1("TPM2: TPM2_Shutdown(SU_STATE) failed before S%u: 0x%08lx\n", TargetState - 1, ShutdownStatus);
+                }
+                KeReleaseMutex(&DeviceExtension->CommandMutex, FALSE);
+                IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+            }
+        }
+        else if (TargetState == PowerSystemWorking)
+        {
+            NTSTATUS Status;
+
+            Status = Tpm2ForwardSynchronously(DeviceExtension, Irp);
+            if (NT_SUCCESS(Status) && NT_SUCCESS(IoAcquireRemoveLock(&DeviceExtension->RemoveLock, Irp)))
+            {
+                KeWaitForSingleObject(&DeviceExtension->CommandMutex, Executive, KernelMode, FALSE, NULL);
+                if (DeviceExtension->Started)
+                {
+                    NTSTATUS ResumeStatus = Tpm2ResumeChip(DeviceExtension);
+                    if (!NT_SUCCESS(ResumeStatus))
+                        DPRINT1("TPM2: TPM2_Startup(SU_STATE) failed on S0 resume: 0x%08lx\n", ResumeStatus);
+                }
+                KeReleaseMutex(&DeviceExtension->CommandMutex, FALSE);
+                IoReleaseRemoveLock(&DeviceExtension->RemoveLock, Irp);
+            }
+            PoStartNextPowerIrp(Irp);
+            Irp->IoStatus.Status = Status;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            return Status;
+        }
+    }
 
     PoStartNextPowerIrp(Irp);
     IoSkipCurrentIrpStackLocation(Irp);

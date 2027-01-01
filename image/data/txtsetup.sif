@@ -38,6 +38,8 @@ FreeSysPartDiskSpace = 450
 PCI\CC_0604 = pci
 PCI\CC_010601 = storahci
 ACPI\CLS_0001&SUBCLS_0006&PI_01 = storahci
+PCI\CC_010802 = stornvme
+PCI\CC_0805 = sdbus
 PCI\VEN_1000&DEV_0050 = lsi_sas
 PCI\VEN_1000&DEV_0054 = lsi_sas
 PCI\VEN_1000&DEV_0056 = lsi_sas
@@ -55,6 +57,7 @@ PCI\VEN_1DE4&DEV_0001 = rp1
 RP1\GEM = rp1gem
 USB\Class_08&SubClass_06&Prot_50 = usbstor
 USB\Class_08&SubClass_05&Prot_50 = usbstor
+USB\Class_08&SubClass_06&Prot_62 = lntuas
 HID_DEVICE_SYSTEM_KEYBOARD = kbdhid,{4D36E96B-E325-11CE-BFC1-08002BE10318}
 USB\COMPOSITE = usbccgp
 GenDisk = disk,{4D36E967-E325-11CE-BFC1-08002BE10318}
@@ -88,6 +91,7 @@ PCI\CC_0106 = pciide
 acpi = acpi.sys
 pci = pci.sys
 rp1 = rp1.sys
+sdbus = sdbus.sys
 
 [BootBusExtenders.Load.x86]
 isapnp = isapnp.sys
@@ -104,6 +108,7 @@ usbhub = usbhub.sys
 usbccgp = usbccgp.sys
 hidusb = hidusb.sys
 usbstor = usbstor.sys
+lntuas = lntuas.sys
 
 [Keyboard.Load]
 kbdhid = kbdhid.sys
@@ -126,6 +131,7 @@ atapi = atapi.sys
 
 [SCSI.Load]
 storahci = storahci.sys
+stornvme = stornvme.sys
 lsi_sas = lsi_sas.sys
 disk = disk.sys
 

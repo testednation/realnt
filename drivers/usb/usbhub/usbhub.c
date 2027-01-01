@@ -5181,6 +5181,45 @@ USBH_PdoSetCapabilities(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension)
 
 static
 BOOLEAN
+USBH_IsUasBlacklisted(IN USHORT VendorId,
+                      IN USHORT ProductId)
+{
+    static const struct
+    {
+        USHORT VendorId;
+        USHORT ProductId;
+    } Blacklist[] =
+    {
+        /* JMicron JMS56x/JMS578/JMS583 USB-SATA/NVMe bridges with unstable UAS streams */
+        { 0x152D, 0x0562 },
+        { 0x152D, 0x0567 },
+        { 0x152D, 0x0578 },
+        { 0x152D, 0x0583 },
+        { 0x152D, 0x1561 },
+        /* ASMedia ASM1051/ASM1153/ASM2362 bridges with broken UAS in older firmware */
+        { 0x174C, 0x1153 },
+        { 0x174C, 0x5106 },
+        { 0x174C, 0x55AA },
+        /* Realtek RTL9210 USB-NVMe bridge (intermittent UAS timeouts on some enclosures) */
+        { 0x0BDA, 0x9210 },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Blacklist); Index++)
+    {
+        if (Blacklist[Index].VendorId == VendorId &&
+            Blacklist[Index].ProductId == ProductId)
+        {
+            DPRINT1("usbhub: device %04x:%04x is on UAS quirk blacklist, using BOT (usbstor)\n",
+                    VendorId, ProductId);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
 USBH_HasUasStreamsSetting(IN PUSB_CONFIGURATION_DESCRIPTOR ConfigDescriptor,
                           IN PUSB_INTERFACE_DESCRIPTOR Interface)
 {
@@ -5323,6 +5362,8 @@ USBH_ProcessDeviceInformation(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension)
         if ((PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_PORT_SUPER_SPEED) &&
             Pid->bInterfaceClass == USB_DEVICE_CLASS_STORAGE &&
             Pid->bInterfaceSubClass == USBHUB_MASS_STORAGE_SCSI_SUBCLASS &&
+            !USBH_IsUasBlacklisted(PortExtension->DeviceDescriptor.idVendor,
+                                   PortExtension->DeviceDescriptor.idProduct) &&
             USBH_HasUasStreamsSetting(ConfigDescriptor, Pid))
         {
             PortExtension->InterfaceDescriptor.bInterfaceProtocol = USBHUB_MASS_STORAGE_UAS_PROTOCOL;

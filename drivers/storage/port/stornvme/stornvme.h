@@ -64,6 +64,8 @@
 #define NVME_QUIRK_128_BYTE_IO_SQES     0x00000002
 #define NVME_QUIRK_SHARED_COMMAND_IDS   0x00000004
 #define NVME_QUIRK_IDENTIFY_CNS_LIMITED 0x00000008
+#define NVME_QUIRK_NO_APST              0x00000010
+#define NVME_QUIRK_NO_DEEPEST_PS        0x00000020
 
 /* Admin slot owners; the completion drain dispatches on these. */
 #define NVME_SLOT_FREE          0
@@ -174,6 +176,14 @@ typedef struct _NVME_DEVICE_EXTENSION
     BOOLEAN InHwInitialize;
     BOOLEAN ControllerStarted;
     BOOLEAN AdminReady;
+    /* Host Memory Buffer (HMB) state for DRAM-less NVMe controllers. */
+    ULONG Hmpre;
+    ULONG Hmmin;
+    PNVME_HMB_DESCRIPTOR HmbDescriptor;
+    ULONGLONG HmbDescriptorPhysical;
+    ACCESS_RANGE HmbRange;
+    BOOLEAN HmbAllocated;
+    BOOLEAN HmbEnabled;
     /* Power and thermal capability, from Identify. */
     UCHAR Npss;
     UCHAR Apsta;
@@ -296,6 +306,8 @@ VOID NvmeCompleteFeatureSrb(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUE
 
 /* power.c */
 VOID NvmeParsePowerCapabilities(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_IDENTIFY_CONTROLLER Identify);
+VOID NvmeConfigureHmb(_In_ PNVME_DEVICE_EXTENSION Device);
+VOID NvmeDisableHmb(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeConfigurePowerAndEvents(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeArmAerLocked(_In_ PNVME_DEVICE_EXTENSION Device);
 VOID NvmeKickSmartLocked(_In_ PNVME_DEVICE_EXTENSION Device);

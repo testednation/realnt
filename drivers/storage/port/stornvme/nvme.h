@@ -83,7 +83,19 @@
 #define NVME_FEATURE_INT_COALESCING     0x08
 #define NVME_FEATURE_ASYNC_EVENT_CONFIG 0x0B
 #define NVME_FEATURE_APST               0x0C
+#define NVME_FEATURE_HOST_MEMORY_BUFFER 0x0D
 #define NVME_FEATURE_HCTM               0x10
+
+#define NVME_HMB_EHM                    0x00000001
+#define NVME_HMB_MR                     0x00000002
+
+typedef struct _NVME_HMB_DESCRIPTOR
+{
+    ULONGLONG BufferAddress;
+    ULONG BufferSizePages;
+    ULONG Reserved;
+} NVME_HMB_DESCRIPTOR, *PNVME_HMB_DESCRIPTOR;
+C_ASSERT(sizeof(NVME_HMB_DESCRIPTOR) == 16);
 
 /* Log page identifiers. */
 #define NVME_LOG_ERROR          0x01

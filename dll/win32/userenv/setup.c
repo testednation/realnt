@@ -46,6 +46,7 @@ UserShellFolders[] =
     {L"Startup", L"AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup", FALSE, TRUE, TRUE},
     {L"Local Settings", L"AppData\\Local", TRUE, TRUE, TRUE},
     {L"Local AppData", L"AppData\\Local", TRUE, TRUE, TRUE},
+    {L"{A520A1A4-1780-4FF6-BD18-167343C5AF16}", L"AppData\\LocalLow", TRUE, TRUE, TRUE},
     {L"Temp", L"AppData\\Local\\Temp", FALSE, FALSE, FALSE},
     {L"Cache", L"AppData\\Local\\Microsoft\\Windows\\INetCache", FALSE, TRUE, TRUE},
     {L"History", L"AppData\\Local\\Microsoft\\Windows\\History", FALSE, TRUE, TRUE},

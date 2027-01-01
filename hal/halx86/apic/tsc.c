@@ -266,6 +266,65 @@ DoLinearRegression(
     return (SumXY + (SumXX/2)) / SumXX;
 }
 
+static
+BOOLEAN
+HalpReadCpuidTscFrequency(
+    _Out_ PULONG64 Frequency)
+{
+    INT CpuInfo[4];
+    ULONG MaxLeaf;
+
+    __cpuid(CpuInfo, 0);
+    MaxLeaf = (ULONG)CpuInfo[0];
+
+    if (MaxLeaf >= 0x15)
+    {
+        ULONG Denominator, Numerator, CrystalHz;
+
+        __cpuid(CpuInfo, 0x15);
+        Denominator = (ULONG)CpuInfo[0];
+        Numerator = (ULONG)CpuInfo[1];
+        CrystalHz = (ULONG)CpuInfo[2];
+
+        if (Denominator != 0 && Numerator != 0)
+        {
+            if (CrystalHz != 0)
+            {
+                *Frequency = ((ULONG64)CrystalHz * Numerator) / Denominator;
+                if (*Frequency >= 1000000ULL)
+                    return TRUE;
+            }
+            else if (MaxLeaf >= 0x16)
+            {
+                ULONG BaseMhz;
+
+                __cpuid(CpuInfo, 0x16);
+                BaseMhz = (ULONG)(CpuInfo[0] & 0xFFFF);
+                if (BaseMhz != 0)
+                {
+                    *Frequency = (ULONG64)BaseMhz * 1000000ULL;
+                    return TRUE;
+                }
+            }
+        }
+    }
+
+    if (MaxLeaf >= 0x16)
+    {
+        ULONG BaseMhz;
+
+        __cpuid(CpuInfo, 0x16);
+        BaseMhz = (ULONG)(CpuInfo[0] & 0xFFFF);
+        if (BaseMhz != 0)
+        {
+            *Frequency = (ULONG64)BaseMhz * 1000000ULL;
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 VOID
 NTAPI
 HalpInitializeTsc(VOID)
@@ -274,6 +333,7 @@ HalpInitializeTsc(VOID)
     PVOID PreviousHandler;
     UCHAR RegisterA, RegisterB;
     ULONG64 Frequency, StartTsc;
+    INT ExtInfo[4];
 
     /* Check if the CPU supports RDTSC */
     if (!(KeGetCurrentPrcb()->FeatureBits & KF_RDTSC))
@@ -281,10 +341,25 @@ HalpInitializeTsc(VOID)
         KeBugCheck(HAL_INITIALIZATION_FAILED);
     }
 
+    __cpuid(ExtInfo, 0x80000000);
+    if ((ULONG)ExtInfo[0] >= 0x80000007)
+    {
+        __cpuid(ExtInfo, 0x80000007);
+        if (!(ExtInfo[3] & (1 << 8)))
+            DPRINT1("TSC: processor does not advertise Invariant TSC (CPUID 80000007h EDX[8]=0)\n");
+    }
+
     if (HalpReadHypervisorFrequency(HV_X64_MSR_TSC_FREQUENCY, &Frequency))
     {
         HalpCpuClockFrequency.QuadPart = Frequency;
         DPRINT1("TSC frequency from the hypervisor: %I64u Hz\n", Frequency);
+        return;
+    }
+
+    if (HalpReadCpuidTscFrequency(&Frequency))
+    {
+        HalpCpuClockFrequency.QuadPart = Frequency;
+        DPRINT1("TSC frequency from CPUID 0x15/0x16: %I64u Hz\n", Frequency);
         return;
     }
 
@@ -310,7 +385,7 @@ HalpInitializeTsc(VOID)
     if (!HalpIsCmosRtcPresent())
     {
         /* FIXME: no timer is left to measure the TSC against; the stall count default stands */
-        DPRINT1("TSC not calibrated: no PM timer, HPET or CMOS RTC, using %I64u Hz\n",
+        DPRINT1("TSC not calibrated: no CPUID 0x15/0x16, PM timer, HPET or CMOS RTC, using %I64u Hz\n",
                 HalpCpuClockFrequency.QuadPart);
         __writeeflags(Flags);
         return;
@@ -439,7 +514,23 @@ HalCalibratePerformanceCounter(
     IN volatile PLONG Count,
     IN ULONGLONG NewCount)
 {
-    UNIMPLEMENTED;
-    ASSERT(FALSE);
+    ULONG_PTR Flags;
+
+    UNREFERENCED_PARAMETER(NewCount);
+
+    Flags = __readeflags();
+    _disable();
+
+    if (Count != NULL)
+    {
+        InterlockedDecrement(Count);
+        while (*Count != 0)
+        {
+            _ReadWriteBarrier();
+            YieldProcessor();
+        }
+    }
+
+    __writeeflags(Flags);
 }
 

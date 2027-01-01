@@ -7,7 +7,7 @@
 
 #include "winload.h"
 
-#define OSL_MAX_DESCRIPTORS 2048
+#define OSL_MAX_DESCRIPTORS 4096
 
 extern ULONG_PTR VramAddress;
 extern ULONG VramSize;

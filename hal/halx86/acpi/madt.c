@@ -59,13 +59,6 @@ HalpMadtRegisterProcessor(
 {
     ULONG i;
 
-    if (ApicId >= 0xFF)
-    {
-        DPRINT01("  Ignored: APIC ID %lu requires x2APIC mode\n", ApicId);
-        HalpAcpiRecordFault(APIC_SIGNATURE, HalpAcpiFaultProcessorIgnored, 0, 0, ProcessorId, ApicId);
-        return;
-    }
-
     for (i = 0; i < HalpApicInfoTable.ProcessorCount; i++)
     {
         if ((HalpProcessorIdentity[i].ProcessorId == ProcessorId) ||
@@ -85,7 +78,7 @@ HalpMadtRegisterProcessor(
     }
 
     HalpProcessorIdentity[HalpApicInfoTable.ProcessorCount].ProcessorId = ProcessorId;
-    HalpProcessorIdentity[HalpApicInfoTable.ProcessorCount].LapicId = (UCHAR)ApicId;
+    HalpProcessorIdentity[HalpApicInfoTable.ProcessorCount].LapicId = ApicId;
     HalpApicInfoTable.ProcessorCount++;
 }
 
@@ -116,30 +109,8 @@ HalpParseApicTables(
 
     DPRINT00("MADT table: Address %08X, Flags %08X\n", MadtTable->Address, MadtTable->Flags);
 
-#if 1
-
-    // TODO: We support only legacy APIC for now
     HalpApicInfoTable.ApicMode = HALP_APIC_MODE_LEGACY;
-    // TODO: What about 'MadtTable->Flags & ACPI_MADT_PCAT_COMPAT'?
-
-#else // TODO: Is that correct?
-
-    if ((MadtTable->Flags & ACPI_MADT_PCAT_COMPAT) == ACPI_MADT_DUAL_PIC)
-    {
-        HalpApicInfoTable.ApicMode = HALP_APIC_MODE_LEGACY;
-    }
-    else // if ((MadtTable->Flags & ACPI_MADT_PCAT_COMPAT) == ACPI_MADT_MULTIPLE_APIC)
-    {
-#if 1
-        DPRINT01("ACPI_MADT_MULTIPLE_APIC support is UNIMPLEMENTED\n");
-        return;
-#else
-        HalpApicInfoTable.ApicMode = HALP_APIC_MODE_xyz;
-#endif
-    }
-
-#endif
-
+    HalpApicInfoTable.MadtFlags = MadtTable->Flags;
     HalpApicInfoTable.LocalApicPA = MadtTable->Address;
 
     AcpiHeader = (ACPI_SUBTABLE_HEADER *)((ULONG_PTR)MadtTable + sizeof(*MadtTable));
@@ -187,7 +158,7 @@ HalpParseApicTables(
                          HalpApicInfoTable.ProcessorCount,
                          LocalApic->ProcessorId, LocalApic->Id, LocalApic->LapicFlags);
 
-                if (!(LocalApic->LapicFlags & LAPIC_FLAG_ENABLED))
+                if (!(LocalApic->LapicFlags & (LAPIC_FLAG_ENABLED | LAPIC_FLAG_ONLINE_CAPABLE)))
                 {
                     DPRINT00("  Ignored: unusable\n");
                     break;
@@ -216,7 +187,7 @@ HalpParseApicTables(
                          LocalX2Apic->LocalApicId,
                          LocalX2Apic->LapicFlags);
 
-                if (!(LocalX2Apic->LapicFlags & LAPIC_FLAG_ENABLED))
+                if (!(LocalX2Apic->LapicFlags & (LAPIC_FLAG_ENABLED | LAPIC_FLAG_ONLINE_CAPABLE)))
                 {
                     DPRINT00("  Ignored: unusable\n");
                     break;
@@ -224,6 +195,22 @@ HalpParseApicTables(
 
                 HalpMadtRegisterProcessor(LocalX2Apic->Uid, LocalX2Apic->LocalApicId);
 
+                break;
+            }
+            case ACPI_MADT_TYPE_LOCAL_APIC_OVERRIDE:
+            {
+                ACPI_MADT_LOCAL_APIC_OVERRIDE *Override = (ACPI_MADT_LOCAL_APIC_OVERRIDE *)AcpiHeader;
+
+                if (AcpiHeader->Length != sizeof(*Override))
+                {
+                    DPRINT01("Type/Length mismatch: %p, %u\n", AcpiHeader, AcpiHeader->Length);
+                    HalpAcpiRecordFault(APIC_SIGNATURE, HalpAcpiFaultEntryLength, AcpiHeader->Type,
+                                        (ULONG)((ULONG_PTR)AcpiHeader - (ULONG_PTR)MadtTable),
+                                        AcpiHeader->Length, 0);
+                    return;
+                }
+
+                HalpApicInfoTable.LocalApicPA = Override->Address;
                 break;
             }
             case ACPI_MADT_TYPE_IO_APIC:
@@ -346,7 +333,7 @@ HalpPrintApicTables(VOID)
     DPRINT1("Physical processor count: %lu\n", HalpApicInfoTable.ProcessorCount);
     for (i = 0; i < HalpApicInfoTable.ProcessorCount; i++)
     {
-        DPRINT1(" Processor %lu: ProcessorId %lu, LapicId %u, ProcessorStarted %u, BSPCheck %u, ProcessorPrcb %p\n",
+        DPRINT1(" Processor %lu: ProcessorId %lu, LapicId %lu, ProcessorStarted %u, BSPCheck %u, ProcessorPrcb %p\n",
                 i,
                 HalpProcessorIdentity[i].ProcessorId,
                 HalpProcessorIdentity[i].LapicId,

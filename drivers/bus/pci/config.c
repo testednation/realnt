@@ -181,14 +181,11 @@ PciExecuteIpiConfig(
 {
     PCI_IPI_CONTEXT IpiContext;
 
-    KAFFINITY ActiveProcessors;
     ULONG ProcessorCount;
 
-    ActiveProcessors = KeQueryActiveProcessors();
-    for (ProcessorCount = 0; ActiveProcessors != 0; ActiveProcessors >>= 1)
-    {
-        ProcessorCount += (ULONG)(ActiveProcessors & 1);
-    }
+    ProcessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    if (ProcessorCount == 0)
+        ProcessorCount = 1;
 
     RtlZeroMemory(&IpiContext, sizeof(IpiContext));
     IpiContext.CountDown = (LONG)ProcessorCount;

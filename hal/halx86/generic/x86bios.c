@@ -515,6 +515,9 @@ HalpBiosDisplayReset(VOID)
     ULONG OldEflags;
     BOOLEAN Success;
 
+    if (HalBootViaEfi)
+        return FALSE;
+
     /* Save flags and disable interrupts */
     OldEflags = __readeflags();
     _disable();

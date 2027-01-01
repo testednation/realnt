@@ -63,11 +63,81 @@ HalpDynamicSystemResourceConfiguration(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
     HalpGetHotPlugMemoryInfo(LoaderBlock);
 }
 
+ULONG HalpPlatformQuirks;
+
+typedef struct _HALP_ACPI_PLATFORM_QUIRK
+{
+    const CHAR *OemId;
+    const CHAR *OemTableId;
+    ULONG Flags;
+    const CHAR *Reason;
+} HALP_ACPI_PLATFORM_QUIRK, *PHALP_ACPI_PLATFORM_QUIRK;
+
+static const HALP_ACPI_PLATFORM_QUIRK HalpAcpiPlatformQuirks[] =
+{
+    /* Apple Intel/BootCamp UEFI firmware prefers EFI ResetSystem over legacy ports */
+    { "APPLE ", NULL, HALP_QUIRK_FORCE_EFI_RESET, "Apple UEFI firmware" },
+    /* Coreboot / Chromebook / MrChromebox firmware frequently omits legacy 8042/PIC */
+    { "CORE  ", NULL, HALP_QUIRK_FORCE_EFI_RESET, "Coreboot UEFI firmware" },
+    { "COREv4", NULL, HALP_QUIRK_FORCE_EFI_RESET, "Coreboot v4 UEFI firmware" },
+};
+
+static
+BOOLEAN
+HalpAcpiMatchField(
+    _In_reads_bytes_(FieldLen) const CHAR *Actual,
+    _In_opt_z_ const CHAR *Pattern,
+    _In_ SIZE_T FieldLen)
+{
+    SIZE_T i;
+
+    if (Pattern == NULL)
+        return TRUE;
+
+    for (i = 0; i < FieldLen && Pattern[i] != '\0'; i++)
+    {
+        if (Actual[i] != Pattern[i])
+            return FALSE;
+    }
+    return TRUE;
+}
+
 VOID
 NTAPI
 HalpAcpiDetectMachineSpecificActions(IN PLOADER_PARAMETER_BLOCK LoaderBlock,
                                      IN PFADT DescriptionTable)
 {
+    ULONG i;
+
+    UNREFERENCED_PARAMETER(LoaderBlock);
+
+    if (DescriptionTable != NULL)
+    {
+        /* ACPI 5.0+ Hardware-Reduced platforms have no legacy 8259 PIC or 8254 PIT */
+        if (DescriptionTable->flags & (1UL << 20))
+        {
+            HalpPlatformQuirks |= HALP_QUIRK_NO_PIT_CALIBRATION |
+                                  HALP_QUIRK_NO_PIC_MASKING |
+                                  HALP_QUIRK_FORCE_EFI_RESET;
+        }
+
+        for (i = 0; i < RTL_NUMBER_OF(HalpAcpiPlatformQuirks); i++)
+        {
+            if (HalpAcpiMatchField((const CHAR *)DescriptionTable->Header.OEMID,
+                                   HalpAcpiPlatformQuirks[i].OemId,
+                                   sizeof(DescriptionTable->Header.OEMID)) &&
+                HalpAcpiMatchField((const CHAR *)DescriptionTable->Header.OEMTableID,
+                                   HalpAcpiPlatformQuirks[i].OemTableId,
+                                   sizeof(DescriptionTable->Header.OEMTableID)))
+            {
+                HalpPlatformQuirks |= HalpAcpiPlatformQuirks[i].Flags;
+                DPRINT1("HAL: ACPI platform quirk '%s' -> flags 0x%08lx\n",
+                        HalpAcpiPlatformQuirks[i].Reason,
+                        HalpAcpiPlatformQuirks[i].Flags);
+            }
+        }
+    }
+
     /* Does this HAL specify something? */
     if (HalpAcpiTableMatchList.Flink)
     {

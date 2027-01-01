@@ -446,7 +446,9 @@ RdLoadIsoFile(
         return TRUE;
     }
 
-    File->Memory = FwAllocatePages(Length);
+    File->Memory = FwAllocatePagesBelow(Length, (ULONGLONG)MmArchMaxRamdiskPage << MM_PAGE_SHIFT);
+    if (!File->Memory)
+        File->Memory = FwAllocatePages(Length);
     if (!File->Memory)
         return FALSE;
 
@@ -927,9 +929,7 @@ OslBuildRamdisk(
 
         File.Size = FileSize;
         OslTrace("RAM disk: %ls is %lu bytes", Path, FileSize);
-        if (File.Memory)
-            HaveMedium = FALSE;
-        else if (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File))
+        if (!File.Memory && (!HaveMedium || !RdLoadIsoFile(&Medium, Descriptor, Path, &File)))
             File.Size = 0;
     }
 

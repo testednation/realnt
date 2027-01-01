@@ -46,6 +46,7 @@ Destination\n\
   /I             Treat a missing target as a directory for wildcard copies.\n\
   /N             Use short file names.\n\
   /K             Preserve the read-only attribute.\n\
+  /J             Copy using unbuffered I/O.\n\
   /R             Allow replacement of read-only files.\n\
   /Y             Replace files without asking.\n\
   /-Y            Ask before replacing files, overriding /Y in COPYCMD.\n\

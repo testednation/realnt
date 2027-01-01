@@ -290,14 +290,13 @@ HalpInitializePciBus(VOID)
              Count != 0;
              Count--, Allocation++)
         {
-            if (Allocation->PciSegmentGroup == 0 &&
-                Allocation->BaseAddress != 0 &&
+            if (Allocation->BaseAddress != 0 &&
                 Allocation->StartBusNumber <= Allocation->EndBusNumber)
             {
-                HalpPciSetExtendedConfigWindow(Allocation->BaseAddress,
+                HalpPciAddExtendedConfigWindow(Allocation->PciSegmentGroup,
+                                               Allocation->BaseAddress,
                                                Allocation->StartBusNumber,
                                                Allocation->EndBusNumber);
-                break;
             }
         }
     }

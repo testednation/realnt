@@ -104,6 +104,12 @@ ProcArchQueryFeatures(
             __cpuid(Registers, 0x80000007);
             Features->Est = ((Registers[3] & (1 << 7)) != 0);
         }
+        if (MaximumExtended >= 0x80000008)
+        {
+            __cpuid(Registers, 0x80000008);
+            /* AMD APM Vol. 3: CPUID Fn8000_0008_EBX[27] = CPPC support */
+            Features->AmdCppc = ((Registers[1] & (1 << 27)) != 0);
+        }
     }
 }
 
@@ -119,7 +125,7 @@ ProcArchCapabilities(
     if (Features->Mwait && Features->MwaitBreakOnInterrupt)
         Capabilities |= PROC_CAP_C1_FFH | PROC_CAP_C2C3_FFH;
 
-    if (Features->Hwp)
+    if (Features->Hwp || Features->AmdCppc)
         Capabilities |= PROC_CAP_COLLAB_PROC_PERF;
 
     return Capabilities;

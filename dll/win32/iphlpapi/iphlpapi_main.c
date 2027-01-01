@@ -313,7 +313,11 @@ static BOOL map_address_6to4( const SOCKADDR_IN6 *addr6, SOCKADDR_IN *addr4 )
 
     addr4->sin_family = AF_INET;
     addr4->sin_port   = addr6->sin6_port;
+#ifdef __LIBERNT__
+    memcpy( &addr4->sin_addr.S_un.S_addr, &addr6->sin6_addr.u.Word[6], sizeof(addr4->sin_addr.S_un.S_addr) );
+#else
     addr4->sin_addr.S_un.S_addr = addr6->sin6_addr.u.Word[6] << 16 | addr6->sin6_addr.u.Word[7];
+#endif
     memset( &addr4->sin_zero, 0, sizeof(addr4->sin_zero) );
 
     return TRUE;
@@ -338,12 +342,24 @@ static BOOL find_src_address( MIB_IPADDRTABLE *table, const SOCKADDR_IN *dst, SO
             src->sin6_addr.u.Word[5] = 0xffff;
             src->sin6_addr.u.Word[6] = table->table[i].dwAddr & 0xffff;
             src->sin6_addr.u.Word[7] = table->table[i].dwAddr >> 16;
+#ifdef __LIBERNT__
+            src->sin6_scope_id = 0;
+#endif
             return TRUE;
         }
     }
 
     return FALSE;
 }
+
+#ifdef __LIBERNT__
+static BOOL is_ipv6_loopback( const SOCKADDR_IN6 *addr6 )
+{
+    static const BYTE loopback[16] = { 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1 };
+    return addr6->sin6_family == AF_INET6 &&
+           !memcmp( &addr6->sin6_addr, loopback, sizeof(loopback) );
+}
+#endif
 
 /******************************************************************
  *    CreateSortedAddressPairs (IPHLPAPI.@)
@@ -358,6 +374,9 @@ DWORD WINAPI CreateSortedAddressPairs( const PSOCKADDR_IN6 src_list, DWORD src_c
     SOCKADDR_IN6 *ptr;
     SOCKADDR_IN addr4;
     MIB_IPADDRTABLE *table;
+#ifdef __LIBERNT__
+    DWORD matched_count = 0, out_idx = 0;
+#endif
 
     FIXME( "(src_list %p src_count %lu dst_list %p dst_count %lu options %lx pair_list %p pair_count %p): stub\n",
            src_list, src_count, dst_list, dst_count, options, pair_list, pair_count );
@@ -365,6 +384,62 @@ DWORD WINAPI CreateSortedAddressPairs( const PSOCKADDR_IN6 src_list, DWORD src_c
     if (src_list || src_count || !dst_list || !pair_list || !pair_count || dst_count > 500)
         return ERROR_INVALID_PARAMETER;
 
+#ifdef __LIBERNT__
+    for (i = 0; i < dst_count; i++)
+    {
+        if (map_address_6to4( &dst_list[i], &addr4 ) || is_ipv6_loopback( &dst_list[i] ))
+            matched_count++;
+    }
+
+    if (!matched_count)
+    {
+        *pair_list = NULL;
+        *pair_count = 0;
+        return NO_ERROR;
+    }
+
+    size = matched_count * sizeof(*pairs);
+    size += matched_count * sizeof(SOCKADDR_IN6) * 2; /* source address + destination address */
+    if (!(pairs = HeapAlloc( GetProcessHeap(), 0, size ))) return ERROR_NOT_ENOUGH_MEMORY;
+    ptr = (SOCKADDR_IN6 *)&pairs[matched_count];
+
+    if ((ret = AllocateAndGetIpAddrTableFromStack( &table, FALSE, GetProcessHeap(), 0 )))
+    {
+        HeapFree( GetProcessHeap(), 0, pairs );
+        return ret;
+    }
+
+    for (i = 0; i < dst_count; i++)
+    {
+        BOOL mapped = map_address_6to4( &dst_list[i], &addr4 );
+        BOOL loopback = !mapped && is_ipv6_loopback( &dst_list[i] );
+        if (!mapped && !loopback)
+            continue;
+
+        pairs[out_idx].SourceAddress = ptr++;
+        if (loopback)
+        {
+            memcpy( pairs[out_idx].SourceAddress, &dst_list[i], sizeof(*pairs[out_idx].SourceAddress) );
+            pairs[out_idx].SourceAddress->sin6_port = 0;
+        }
+        else if (!find_src_address( table, &addr4, pairs[out_idx].SourceAddress ))
+        {
+            char buf[46];
+            FIXME( "source address for %s not found\n", debugstr_ipv6(&dst_list[i], buf) );
+            memset( pairs[out_idx].SourceAddress, 0, sizeof(*pairs[out_idx].SourceAddress) );
+            pairs[out_idx].SourceAddress->sin6_family = AF_INET6;
+        }
+
+        pairs[out_idx].DestinationAddress = ptr++;
+        memcpy( pairs[out_idx].DestinationAddress, &dst_list[i], sizeof(*pairs[out_idx].DestinationAddress) );
+        out_idx++;
+    }
+    *pair_list = pairs;
+    *pair_count = out_idx;
+
+    HeapFree( GetProcessHeap(), 0, table );
+    return NO_ERROR;
+#else
     for (i = 0; i < dst_count; i++)
     {
         if (!map_address_6to4( &dst_list[i], &addr4 ))
@@ -405,6 +480,7 @@ DWORD WINAPI CreateSortedAddressPairs( const PSOCKADDR_IN6 src_list, DWORD src_c
 
     HeapFree( GetProcessHeap(), 0, table );
     return NO_ERROR;
+#endif
 }
 
 

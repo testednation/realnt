@@ -126,6 +126,13 @@ HalpDynamicSystemResourceConfiguration(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock
     );
 
+#define HALP_QUIRK_FORCE_EFI_RESET      0x00000001UL
+#define HALP_QUIRK_NO_PIT_CALIBRATION   0x00000002UL
+#define HALP_QUIRK_NO_PIC_MASKING       0x00000004UL
+#define HALP_QUIRK_FORCE_XAPIC          0x00000008UL
+
+extern ULONG HalpPlatformQuirks;
+
 VOID
 NTAPI
 HalpAcpiDetectMachineSpecificActions(

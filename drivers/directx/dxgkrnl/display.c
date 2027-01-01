@@ -4372,11 +4372,11 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
         }
         if ((TimingResults.Value & ~1UL) != 0 || Old != TimingCount)
         {
-            DXGKRNL_ERR("DxgkpCommitVidPnToMiniport: miniport returned "
-                        "reserved timing result bits (results=0x%08X)\n",
-                        TimingResults.Value);
-            Status = STATUS_DATA_ERROR;
-            goto Cleanup;
+            /* Newer WDDM 2.7+ vendor drivers may set extended result/output
+             * bits beyond WDDM 2.2; warn and proceed rather than black-screening. */
+            DXGKRNL_WARN("DxgkpCommitVidPnToMiniport: miniport returned "
+                         "extended/reserved timing result bits (results=0x%08X)\n",
+                         TimingResults.Value);
         }
         /* The miniport now has timings for exactly these outputs. */
         Adapter->CommittedTargetCount = 0;

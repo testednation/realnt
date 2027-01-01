@@ -18519,11 +18519,68 @@ Done:
     return Status;
 }
 
+typedef struct _DXGKP_POWER_REQUEST_CTX
+{
+    KEVENT   Event;
+    NTSTATUS Status;
+} DXGKP_POWER_REQUEST_CTX, *PDXGKP_POWER_REQUEST_CTX;
+
+static VOID
+NTAPI
+DxgkpSystemPowerRequestComplete(
+    _In_ PDEVICE_OBJECT   DeviceObject,
+    _In_ UCHAR            MinorFunction,
+    _In_ POWER_STATE      PowerState,
+    _In_opt_ PVOID        Context,
+    _In_ PIO_STATUS_BLOCK IoStatus)
+{
+    PDXGKP_POWER_REQUEST_CTX Ctx = (PDXGKP_POWER_REQUEST_CTX)Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(MinorFunction);
+    UNREFERENCED_PARAMETER(PowerState);
+
+    if (Ctx != NULL)
+    {
+        Ctx->Status = IoStatus->Status;
+        KeSetEvent(&Ctx->Event, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static NTSTATUS
+DxgkpRequestAdapterDevicePower(
+    _In_ PDXGKRNL_ADAPTER   Adapter,
+    _In_ DEVICE_POWER_STATE TargetState)
+{
+    DXGKP_POWER_REQUEST_CTX Ctx;
+    POWER_STATE State;
+    NTSTATUS Status;
+
+    if (Adapter->PhysicalDeviceObject == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_SUCCESS;
+
+    KeInitializeEvent(&Ctx.Event, NotificationEvent, FALSE);
+    Ctx.Status = STATUS_SUCCESS;
+    State.DeviceState = TargetState;
+
+    Status = PoRequestPowerIrp(Adapter->PhysicalDeviceObject,
+                               IRP_MN_SET_POWER,
+                               State,
+                               DxgkpSystemPowerRequestComplete,
+                               &Ctx,
+                               NULL);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Ctx.Event, Executive, KernelMode, FALSE, NULL);
+        Status = Ctx.Status;
+    }
+    return Status;
+}
+
 /*
- * DxgkpMiniportPowerDispatch
- *
  * IRP_MJ_POWER handler installed into the miniport DriverObject.
- * Handles device power state changes by calling DxgkDdiSetPowerState
+ * Handles system-power S-IRPs by requesting matching D-IRPs, and
+ * handles device power state changes by calling DxgkDdiSetPowerState
  * with the DISPLAY_ADAPTER_HW_ID device UID (targets the whole GPU).
  * Child (monitor) PDOs are handed to DxgkpChildPowerDispatch, which calls
  * the same DDI with the child's UID.
@@ -18589,6 +18646,42 @@ DxgkpMiniportPowerDispatch(
     }
     LowerDeviceObject = Adapter->LowerDeviceObject;
     ObReferenceObject(LowerDeviceObject);
+
+    if (Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Adapter->State == DxgkAdapterStateStarted &&
+        KeGetCurrentIrql() == PASSIVE_LEVEL)
+    {
+        SYSTEM_POWER_STATE NewSysState = Stack->Parameters.Power.State.SystemState;
+
+        if (NewSysState > PowerSystemWorking && NewSysState < PowerSystemMaximum)
+        {
+            NTSTATUS DevStatus = DxgkpRequestAdapterDevicePower(Adapter, PowerDeviceD3);
+            if (!NT_SUCCESS(DevStatus))
+            {
+                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: S%d -> D3 request failed 0x%08lX\n",
+                             NewSysState - PowerSystemWorking, DevStatus);
+            }
+            Adapter->SystemPowerState = NewSysState;
+            goto ForwardPowerIrp;
+        }
+        if (NewSysState == PowerSystemWorking)
+        {
+            NTSTATUS LowerStatus = DxgkpForwardPowerIrpSynchronously(LowerDeviceObject, Irp);
+            Adapter->SystemPowerState = PowerSystemWorking;
+            if (NT_SUCCESS(LowerStatus))
+            {
+                NTSTATUS DevStatus = DxgkpRequestAdapterDevicePower(Adapter, PowerDeviceD0);
+                if (!NT_SUCCESS(DevStatus))
+                {
+                    DXGKRNL_WARN("DxgkpMiniportPowerDispatch: S0 -> D0 request failed 0x%08lX\n",
+                                 DevStatus);
+                }
+            }
+            Status = LowerStatus;
+            goto CompletePowerIrp;
+        }
+    }
 
     if (Stack->MinorFunction == IRP_MN_SET_POWER &&
         Stack->Parameters.Power.Type == DevicePowerState &&
@@ -18819,6 +18912,30 @@ FailPowerDown:
                 DxgkPresentResume(Adapter);
                 DxgkpStartTdrWatchdog(Adapter);
                 DxgkEndKmdExclusive(Adapter, TRUE);
+
+                if (CurrentState > PowerDeviceD0 && KeGetCurrentIrql() == PASSIVE_LEVEL)
+                {
+                    NTSTATUS RecommitStatus;
+
+                    DxgkDisplayMarkLinksLost(Adapter);
+                    InterlockedExchange(&Adapter->LinkRetrainAttempts, 0);
+                    RecommitStatus = DxgkDisplayCommitVidPn(Adapter);
+                    if (NT_SUCCESS(RecommitStatus))
+                    {
+                        if (Adapter->SharedPrimaryAllocationHandle != NULL)
+                        {
+                            (VOID)DxgkpEnsureSharedDisplaySurfaces(
+                                Adapter,
+                                Adapter->SharedPrimaryVidPnSourceId);
+                        }
+                        (VOID)DxgkDisplayPresentRect(Adapter, NULL);
+                    }
+                    else
+                    {
+                        DXGKRNL_WARN("DxgkpMiniportPowerDispatch: VidPN restore on D0 resume failed 0x%08lX\n",
+                                     RecommitStatus);
+                    }
+                }
             }
             else
             {

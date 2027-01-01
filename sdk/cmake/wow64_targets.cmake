@@ -4,7 +4,10 @@ include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 
 set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     activeds.tlb
+    appxdeploymentclient
     atl100
+    coremessaging
+    cryptowinrt
     d3d8thk
     difxapi
     dmusic
@@ -14,6 +17,7 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     icu
     icuin
     icuuc
+    installservice
     mshtml.tlb
     msvcrt20
     msvcrt40
@@ -24,12 +28,24 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     olethk32
     stdole2.tlb
     stdole32.tlb
+    threadpoolwinrt
     timedate
     windows_applicationmodel
     windows_energy
+    windows_globalization
+    windows_networking
+    windows_networking_connectivity
+    windows_networking_hostname
+    windows_security_authentication_onlineid
+    windows_security_credentials_ui_userconsentverifier
+    windows_storage_applicationdata
     windows_system_profile_systemid
+    windows_system_profile_systemmanufacturers
+    windows_ui_core_textinput
+    windows_web
     windows_web_http
     winsqlite3
+    wpnapps
 )
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(REMOVE_ITEM WOW64_I386_MODULES winsqlite3)

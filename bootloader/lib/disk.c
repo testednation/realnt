@@ -263,6 +263,14 @@ DkFlush(
 
 static
 BOOLEAN
+DkIsExtendedMbrType(
+    _In_ UCHAR Type)
+{
+    return Type == 0x05 || Type == 0x0F || Type == 0x85;
+}
+
+static
+BOOLEAN
 DkFindMbrPartition(
     _In_ PDK_DEVICE Disk,
     _In_ ULONG Signature,
@@ -270,9 +278,11 @@ DkFindMbrPartition(
     _Out_ PDK_DEVICE Partition)
 {
     UCHAR Sector[512];
+    UCHAR Ebr[512];
     PUCHAR Entry;
-    ULONG Index, Number;
+    ULONG Index, Number, ChainDepth;
     ULONGLONG Length;
+    ULONGLONG ExtendedBase = 0;
 
     if (!DkRead(Disk, 0, sizeof(Sector), Sector) ||
         Sector[DK_MBR_MAGIC_OFFSET] != 0x55 ||
@@ -284,12 +294,24 @@ DkFindMbrPartition(
 
     for (Index = 0, Number = 0; Index < DK_MBR_PARTITIONS; Index++)
     {
+        UCHAR Type;
+        ULONGLONG PartStart;
+
         Entry = Sector + DK_MBR_TABLE_OFFSET + Index * DK_MBR_ENTRY_SIZE;
-        if (Entry[DK_MBR_TYPE_OFFSET] == 0)
+        Type = Entry[DK_MBR_TYPE_OFFSET];
+        if (Type == 0)
             continue;
 
+        PartStart = (ULONGLONG)LeUlong(Entry + DK_MBR_START_OFFSET) * Disk->BlockSize;
+        if (DkIsExtendedMbrType(Type))
+        {
+            if (ExtendedBase == 0)
+                ExtendedBase = PartStart;
+            continue;
+        }
+
         Number++;
-        if ((ULONGLONG)LeUlong(Entry + DK_MBR_START_OFFSET) * Disk->BlockSize != Offset)
+        if (PartStart != Offset)
             continue;
 
         Length = (ULONGLONG)LeUlong(Entry + DK_MBR_LENGTH_OFFSET) * Disk->BlockSize;
@@ -301,6 +323,52 @@ DkFindMbrPartition(
         Partition->Length = Length;
         Partition->PartitionNumber = Number;
         return TRUE;
+    }
+
+    if (ExtendedBase != 0)
+    {
+        ULONGLONG CurrentEbr = ExtendedBase;
+
+        for (ChainDepth = 0; ChainDepth < 64 && CurrentEbr < Disk->Length; ChainDepth++)
+        {
+            PUCHAR DataEntry;
+            PUCHAR LinkEntry;
+            ULONGLONG LogicalOffset;
+            ULONG NextRel;
+
+            if (!DkRead(Disk, CurrentEbr, sizeof(Ebr), Ebr) ||
+                Ebr[DK_MBR_MAGIC_OFFSET] != 0x55 ||
+                Ebr[DK_MBR_MAGIC_OFFSET + 1] != 0xAA)
+            {
+                break;
+            }
+
+            DataEntry = Ebr + DK_MBR_TABLE_OFFSET;
+            if (DataEntry[DK_MBR_TYPE_OFFSET] != 0 && !DkIsExtendedMbrType(DataEntry[DK_MBR_TYPE_OFFSET]))
+            {
+                Number++;
+                LogicalOffset = CurrentEbr + (ULONGLONG)LeUlong(DataEntry + DK_MBR_START_OFFSET) * Disk->BlockSize;
+                Length = (ULONGLONG)LeUlong(DataEntry + DK_MBR_LENGTH_OFFSET) * Disk->BlockSize;
+                if (LogicalOffset == Offset)
+                {
+                    if (Length == 0 || Offset > Disk->Length || Length > Disk->Length - Offset)
+                        return FALSE;
+
+                    *Partition = *Disk;
+                    Partition->Offset = Offset;
+                    Partition->Length = Length;
+                    Partition->PartitionNumber = Number;
+                    return TRUE;
+                }
+            }
+
+            LinkEntry = Ebr + DK_MBR_TABLE_OFFSET + DK_MBR_ENTRY_SIZE;
+            NextRel = LeUlong(LinkEntry + DK_MBR_START_OFFSET);
+            if (!DkIsExtendedMbrType(LinkEntry[DK_MBR_TYPE_OFFSET]) || NextRel == 0)
+                break;
+
+            CurrentEbr = ExtendedBase + (ULONGLONG)NextRel * Disk->BlockSize;
+        }
     }
 
     return FALSE;
